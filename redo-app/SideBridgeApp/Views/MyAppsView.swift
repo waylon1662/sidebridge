@@ -219,7 +219,7 @@ struct MyAppsView: View {
                 Button {
                     Task { await state.refreshAll() }
                 } label: {
-                    if state.isRenewingAll || state.hasActiveRenewals {
+                    if state.isRenewingAll {
                         HStack(spacing: 8) {
                             ProgressView()
                             Text("续签中…")
@@ -307,11 +307,6 @@ struct MyAppsView: View {
                         + (date.map { " · \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""),
                     color: job.isFailed ? .red : nil
                 )
-                if job.isFailed, !job.detail.isEmpty {
-                    Text("失败原因：\(job.detail)")
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                }
             } else {
                 statusRow("上次结果", "暂无")
             }

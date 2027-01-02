@@ -199,9 +199,8 @@ final class LocalInstaller {
     }
 
     /// 完整会话握手与通道检测共用 LockdownSession：
-    /// StartSession+TLS+带 SessionID 的 GetValue 核对 UDID。
-    /// 此前漏带 SessionID，lockdownd 握手后直接断开
-    /// （TLS 读取 -9806），直连安装一直失败。
+    /// QueryType+StartSession+TLS+GetValue 核对 UDID，
+    /// TLS 参数与 idevice 对齐（见 Transport.startTLS）。
     private func startSession(
         socket: RawSocket, record: LockdownPairingRecord
     ) throws -> String? {
@@ -214,9 +213,10 @@ final class LocalInstaller {
     private func startService(
         socket: RawSocket, name: String, sessionID: String?
     ) throws -> ServiceEndpoint {
+        _ = sessionID
         let response = try LockdownFrame.request(
             ["Request": "StartService", "Service": name],
-            over: socket, sessionID: sessionID)
+            over: socket)
         if let error = response["Error"] as? String {
             throw TransportError.protocolError("启动服务 \(name) 被拒：\(error)")
         }

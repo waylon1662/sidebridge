@@ -428,15 +428,19 @@ final class RawSocket {
         SSLSetIOFuncs(context, sslReadCallback, sslWriteCallback)
         SSLSetConnection(context, Unmanaged.passUnretained(box).toOpaque())
         SSLSetProtocolVersionMin(context, .tlsProtocol12)
-        // 客户端证书链带上根证书：只给身份时 lockdownd 可能
-        // 因链不全在握手后直接断开（TLS 读取 -9806）。
-        var certChain: [Any] = [identity]
-        for der in chainCertificatesDER {
-            if let cert = SecCertificateCreateWithData(nil, der as CFData) {
-                certChain.append(cert)
-            }
+        // 与 idevice 已知能通的 lockdown TLS 对齐（2027-01-03
+        // 真机仍 -9806 后核上游）：SNI 固定 "Device"、TLS 上限
+        // 1.2、客户端只给 Host 身份不拼根证书链。此前无 SNI、
+        // 默认可谈 1.3、链里多带根证书，握手后读响应被
+        // lockdownd 断开（TLS 读取 -9806）。ldprobe 上游只做
+        // 未认证 QueryType，不含 StartSession/TLS，不能作据。
+        SSLSetProtocolVersionMax(context, .tlsProtocol12)
+        let peerName = "Device"
+        _ = peerName.withCString {
+            SSLSetPeerDomainName(context, $0, peerName.utf8.count)
         }
-        let certStatus = SSLSetCertificate(context, certChain as CFArray)
+        _ = chainCertificatesDER
+        let certStatus = SSLSetCertificate(context, [identity] as CFArray)
         guard certStatus == errSecSuccess else {
             throw TransportError.tlsFailed("设置客户端证书失败（OSStatus \(certStatus)）")
         }
@@ -950,6 +954,7 @@ enum LockdownSession {
     static func start(
         socket: RawSocket, record: LockdownPairingRecord
     ) throws -> String? {
+        try LockdownFrame.verifyQueryType(over: socket)
         let response = try LockdownFrame.request([
             "Request": "StartSession",
             "HostID": record.hostID,
@@ -969,10 +974,18 @@ enum LockdownSession {
             identity: identity,
             peerCertificatesDER: record.peerCertificatesDER,
             chainCertificatesDER: Array(record.peerCertificatesDER.prefix(1)))
-        let valueResponse = try LockdownFrame.request([
-            "Request": "GetValue",
-            "Key": "UniqueDeviceID",
-        ], over: socket, sessionID: sessionID)
+        // idevice 的 GetValue 不带 SessionID（SessionID 只用于
+        // StopSession）；带上反而可能被 lockdownd 断开。
+        let valueResponse: [String: Any]
+        do {
+            valueResponse = try LockdownFrame.request([
+                "Request": "GetValue",
+                "Key": "UniqueDeviceID",
+            ], over: socket)
+        } catch {
+            throw TransportError.tlsFailed(
+                "TLS 握手后 GetValue 阶段失败：\(error.localizedDescription)")
+        }
         if let error = valueResponse["Error"] as? String {
             throw TransportError.protocolError(
                 "GetValue UniqueDeviceID 被拒：\(error)")
@@ -1085,13 +1098,9 @@ final class DirectLockdownTransport: DeviceTransport {
     /// 在已建立的 TLS 会话上发一个 lockdown plist 请求并等响应。
     /// 与 send/receive 共用串行队列，不会交错。
     func requestPlist(_ dict: [String: Any]) async throws -> [String: Any] {
-        stateLock.lock()
-        let sessionID = _sessionID
-        stateLock.unlock()
         return try await session.run { [self] in
             let socket = try session.currentSocket()
-            return try LockdownFrame.request(
-                dict, over: socket, sessionID: sessionID)
+            return try LockdownFrame.request(dict, over: socket)
         }
     }
 
