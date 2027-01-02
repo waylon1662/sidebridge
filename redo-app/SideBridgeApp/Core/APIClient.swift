@@ -357,7 +357,7 @@ final class APIClient {
         id: FlexibleID, jobId: FlexibleID? = nil
     ) async throws -> OKResult {
         var body: [String: Any] = [:]
-        if let jobId, let n = Int(jobId.value) { body["jobId"] = n }
+        if let jobId { body["jobId"] = jobId.value }
         return try await request(
             path: "/helper/api/admin/apps/\(Self.pathSegment(id.value))/local-installed",
             method: "POST", body: body
@@ -370,7 +370,7 @@ final class APIClient {
         id: FlexibleID, jobId: FlexibleID?, error: String
     ) async throws -> OKResult {
         var body: [String: Any] = ["error": error]
-        if let jobId, let n = Int(jobId.value) { body["jobId"] = n }
+        if let jobId { body["jobId"] = jobId.value }
         return try await request(
             path: "/helper/api/admin/apps/\(Self.pathSegment(id.value))/local-install-failed",
             method: "POST", body: body

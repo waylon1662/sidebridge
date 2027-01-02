@@ -48,6 +48,17 @@ final class AppState: ObservableObject {
     @Published var noticeMessage: String?
     /// 检查更新结果文案；nil 表示还没查过。
     @Published var updateMessage: String?
+    /// 查到的新版（构建号比本机大才有）；nil 表示没有新版/还没查。
+    @Published var availableUpdate: SelfUpdateInfo?
+    @Published var isCheckingUpdate = false
+    /// 手机自更新进行中；进度只走这一条（下载→签名→直连安装），
+    /// 不再叠第二个百分比。
+    @Published var isSelfUpdating = false
+    @Published var selfUpdateProgress: Double = 0
+    @Published var selfUpdateStage: String?
+    /// 打开软件静默查到新版时要弹的提示构建号；手动检查不走这里，
+    /// 设置页直接展示结果与安装按钮。
+    @Published var updatePromptBuild: Int?
     /// 管理功能是否已用管理员密码临时解锁（仅本次运行；重新锁定或退出应用后恢复锁定）。
     @Published var isAdminUnlocked = false
     /// IPA 上传中与已发送比例（0…1）；上传完只代表入队，不代表装好。
@@ -566,11 +577,15 @@ final class AppState: ObservableObject {
 
     /// 等只签名任务到终态（轮询 overview），进度映射到续签卡
     /// 0.08…0.45。失败抛服务器中文原因，不假装签好。
-    private func waitSignJob(jobId: FlexibleID, app: AppItem?) async throws {
+    private func waitSignJob(
+        jobId: FlexibleID, app: AppItem?,
+        onProgress: (@MainActor (Double, String) -> Void)? = nil
+    ) async throws {
         for _ in 0..<300 {
             let overview = try await api.overview()
             apply(overview)
             if let job = overview.jobs.first(where: { $0.id == jobId }) {
+                onProgress?(job.progress ?? 0.1, job.stageText)
                 if let app {
                     let fraction = 0.08 + 0.37 * (job.progress ?? 0.1)
                     updateRenewal(for: app, progress: min(fraction, 0.45),
@@ -1115,26 +1130,186 @@ final class AppState: ObservableObject {
         }
     }
 
-    // MARK: - 检查更新
+    // MARK: - 检查更新 / 手机自更新
 
-    /// 检查更新：服务端没有本机应用的更新接口，settings/overview 的
-    /// version 是 SignBridge 服务端版本，不能拿来判断本机 App 是否最新。
-    /// 这里真拉一次 settings 拿到服务端版本如实展示，不假报“已是最新版”；
-    /// 拉不到就报错，不拿旧缓存冒充刚查过。
-    func checkUpdate() async {
-        await run {
-            let settings = try await self.api.settings()
-            self.settings = settings
-            if let mode = settings.effectiveTransport {
-                self.noteServerTransportMode(mode)
+    private static let lastSilentUpdateCheckKey = "sidebridge.lastSilentUpdateCheckAt"
+    private static let dismissedUpdateBuildKey = "sidebridge.dismissedUpdateBuild"
+
+    /// 检查手机端新版：只查 GitHub 发布（nightly-redo）的构建号，
+    /// 与本机构建号比。服务器版本与手机版无关，不再查服务器，
+    /// 免得把服务端版本误当手机更新。拉不到就如实报错，
+    /// 不假报“已是最新版”。
+    /// - silent=true：打开软件时静默查，半小时内不重复查；
+    ///   查到新版且这个构建没被点过“以后再说”才弹提示，
+    ///   查不到/失败不打扰。
+    func checkUpdate(silent: Bool = false) async {
+        guard !isCheckingUpdate, !isSelfUpdating else { return }
+        if silent {
+            let last = UserDefaults.standard.double(forKey: Self.lastSilentUpdateCheckKey)
+            guard Date().timeIntervalSince1970 - last >= 30 * 60 else { return }
+            UserDefaults.standard.set(
+                Date().timeIntervalSince1970, forKey: Self.lastSilentUpdateCheckKey)
+        }
+        isCheckingUpdate = true
+        defer { isCheckingUpdate = false }
+        do {
+            let latest = try await SelfUpdater.fetchLatest()
+            let local = SelfUpdater.localBuild
+            if latest.build > local {
+                availableUpdate = latest
+                updateMessage = "发现新版（构建 \(latest.build)，本机构建 \(local)）。"
+                    + "点「下载并安装新版」就能在手机上更新，不用电脑。"
+                if silent,
+                   UserDefaults.standard.integer(forKey: Self.dismissedUpdateBuildKey)
+                    != latest.build {
+                    updatePromptBuild = latest.build
+                }
+            } else if latest.build == local {
+                availableUpdate = nil
+                updateMessage = "已是最新版（构建 \(local)）。"
+            } else {
+                availableUpdate = nil
+                updateMessage = "本机构建 \(local) 比发布里的构建 \(latest.build) 还新，"
+                    + "不用更新。"
             }
-            let localVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "未知"
-            guard let serverVersion = settings.version, !serverVersion.isEmpty else {
-                self.updateMessage = "服务器没返回版本号，暂时无法确认服务端版本（本机版本 \(localVersion)）。"
+        } catch {
+            if APIError.isCancellation(error) { return }
+            let message = (error as? LocalizedError)?.errorDescription
+                ?? "检查更新失败，请稍后再试。"
+            updateMessage = message
+            if !silent {
+                errorMessage = message
+            }
+        }
+    }
+
+    /// 静默提示点“以后再说”：这个构建不再弹，下一个新构建照常弹。
+    func dismissUpdatePrompt() {
+        if let build = updatePromptBuild {
+            UserDefaults.standard.set(build, forKey: Self.dismissedUpdateBuildKey)
+        }
+        updatePromptBuild = nil
+    }
+
+    /// 在手机上更新到新版，全程不用电脑：
+    /// 下载新版包（校验大小/sha256）→ 上传服务器只签名并存下新包
+    /// （下次续签用的就是新包，不会降回旧版）→ 下载已签包 →
+    /// 手机直连/回环覆盖安装自己 → 回写服务器。
+    /// 直连/回环没通就如实停下说明，不退回服务器入站安装
+    /// （服务器连不进手机局域网，注定失败）；失败保留当前版本。
+    func installSelfUpdate() async {
+        guard !isSelfUpdating else { return }
+        guard let info = availableUpdate else {
+            errorMessage = "还没查到新版，请先点「检查更新」。"
+            return
+        }
+        guard !isUploadingIPA, !hasActiveRenewals else {
+            errorMessage = "有安装/续签正在进行，等它完成再更新。"
+            return
+        }
+        updatePromptBuild = nil
+        isSelfUpdating = true
+        isUploadingIPA = true
+        selfUpdateProgress = 0.02
+        selfUpdateStage = "正在检测直连/回环通道"
+        errorMessage = nil
+        defer {
+            isSelfUpdating = false
+            isUploadingIPA = false
+        }
+        do {
+            if devices.isEmpty {
+                let overview = try await api.overview()
+                apply(overview)
+            }
+            guard let device = ownDevice, !device.isPairingOnly else {
+                throw APIError.invalidIPA(
+                    "还没拿到本机设备记录，请先下拉刷新再更新。")
+            }
+            await prepareChannel()
+            guard localChannelAvailable else {
+                throw APIError.invalidIPA(
+                    "直连/回环还没通，手机自己装不了新版。先连同一 Wi-Fi，"
+                    + "并确认电脑上已勾「在 Wi-Fi 上显示此 iPhone」；"
+                    + "通了再点更新。没有退回服务器安装，服务器连不进手机。")
+            }
+            selfUpdateStage = "正在下载新版"
+            let unsignedURL = try await SelfUpdater.download(info) { [weak self] value in
+                Task { @MainActor in
+                    guard let self, self.isSelfUpdating else { return }
+                    self.selfUpdateProgress = max(
+                        self.selfUpdateProgress, 0.02 + 0.23 * value)
+                }
+            }
+            defer { try? FileManager.default.removeItem(at: unsignedURL) }
+
+            selfUpdateStage = "正在上传服务器签名"
+            selfUpdateProgress = max(selfUpdateProgress, 0.25)
+            let signResult = try await api.installIPA(
+                deviceId: device.id, fileURL: unsignedURL,
+                store: true, signOnly: true,
+                onProgress: { [weak self] value in
+                    Task { @MainActor in
+                        guard let self, self.isSelfUpdating else { return }
+                        self.selfUpdateProgress = max(
+                            self.selfUpdateProgress, 0.25 + 0.15 * value)
+                    }
+                })
+            guard let jobId = signResult.jobId else {
+                throw APIError.invalidIPA("服务器没有返回签名任务号，更新未开始，请重试。")
+            }
+            lastInstallJobId = jobId
+            selfUpdateStage = "正在签名"
+            try await waitSignJob(jobId: jobId, app: nil) { [weak self] fraction, stage in
+                guard let self, self.isSelfUpdating else { return }
+                self.selfUpdateProgress = max(
+                    self.selfUpdateProgress, 0.4 + 0.2 * fraction)
+                self.selfUpdateStage = stage.isEmpty ? "正在签名" : stage
+            }
+
+            selfUpdateStage = "正在下载已签安装包"
+            selfUpdateProgress = max(selfUpdateProgress, 0.62)
+            let signedURL = try await api.downloadSignedIPA(jobId: jobId)
+            defer { try? FileManager.default.removeItem(at: signedURL) }
+
+            let mode = preferredMode ?? transportMode
+            do {
+                let channel = try await LocalInstaller(pairingStore: pairingStore)
+                    .install(ipaURL: signedURL, mode: mode) { [weak self] progress in
+                        Task { @MainActor in
+                            guard let self, self.isSelfUpdating else { return }
+                            self.selfUpdateProgress = max(
+                                self.selfUpdateProgress,
+                                0.65 + 0.33 * progress.fraction)
+                            self.selfUpdateStage = progress.stageText
+                        }
+                    }
+                if let appId = signResult.appId {
+                    _ = try? await api.reportLocalInstalled(id: appId, jobId: jobId)
+                }
+                if let overview = try? await api.overview() { apply(overview) }
+                selfUpdateProgress = 1
+                selfUpdateStage = "更新完成（手机\(channel.displayName)安装），重新打开就是新版。"
+                availableUpdate = nil
+                updateMessage = "已更新到构建 \(info.build)，重新打开软件就是新版。"
+                noticeMessage = "SideBridge 已更新到构建 \(info.build)。"
+            } catch {
+                if let appId = signResult.appId {
+                    _ = try? await api.reportLocalInstallFailed(
+                        id: appId, jobId: jobId,
+                        error: error.localizedDescription)
+                }
+                throw error
+            }
+        } catch {
+            if APIError.isCancellation(error) {
+                selfUpdateStage = nil
                 return
             }
-            let sha = settings.versionGitSha.flatMap { $0 == "unknown" ? nil : "（\($0.prefix(7))）" } ?? ""
-            self.updateMessage = "服务端版本 \(serverVersion)\(sha)，本机版本 \(localVersion)。服务端没有应用更新接口，无法据此判断本机是否有新版。"
+            let message = (error as? LocalizedError)?.errorDescription
+                ?? "更新失败，请稍后再试。"
+            selfUpdateStage = "更新失败，当前版本还能继续用。"
+            errorMessage = "更新失败：\(message) 当前版本还能继续用。"
         }
     }
 

@@ -205,6 +205,12 @@ struct SettingsView: View {
     private var generalSection: some View {
         Section("通用") {
             NavigationLink {
+                TeamSummaryView()
+            } label: {
+                Label("团队汇总", systemImage: "person.2")
+            }
+
+            NavigationLink {
                 LogView()
             } label: {
                 Label("日志", systemImage: "doc.text")
@@ -213,16 +219,54 @@ struct SettingsView: View {
             Button {
                 Task {
                     await state.checkUpdate()
-                    // 结果文案在 updateMessage；失败时 errorMessage 由主界面统一弹窗，
-                    // 这里不重复弹，避免两个提示叠在一起。
-                    if let updateMessage = state.updateMessage {
+                    // 有新版时下面直接出安装按钮，不再叠弹窗；
+                    // 已最新/失败才弹窗说明。失败原因同时走
+                    // errorMessage 主弹窗，这里不重复弹。
+                    if state.availableUpdate == nil,
+                       state.errorMessage == nil,
+                       let updateMessage = state.updateMessage {
                         alertText = updateMessage
                     }
                 }
             } label: {
-                Label("检查更新", systemImage: "arrow.down.circle")
+                if state.isCheckingUpdate {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("正在检查更新…")
+                    }
+                } else {
+                    Label("检查更新", systemImage: "arrow.down.circle")
+                }
             }
-            .disabled(state.isLoading)
+            .disabled(state.isCheckingUpdate || state.isSelfUpdating)
+
+            if let update = state.availableUpdate {
+                LabeledContent(
+                    "新版",
+                    value: "构建 \(update.build)"
+                        + (update.sizeText.map { "（\($0)）" } ?? "")
+                )
+                Button {
+                    Task { await state.installSelfUpdate() }
+                } label: {
+                    Label("下载并安装新版", systemImage: "arrow.down.app")
+                }
+                .disabled(state.isSelfUpdating || state.isUploadingIPA)
+                Text("在手机上下载、签名、覆盖安装，不用电脑。需要直连/回环通（连同一 Wi-Fi 并已开「在 Wi-Fi 上显示此 iPhone」）。")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+
+            if state.isSelfUpdating || state.selfUpdateStage != nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    ProgressView(
+                        value: min(max(state.selfUpdateProgress, 0), 1))
+                    Text("\(state.selfUpdateStage ?? "正在更新")"
+                        + " \(Int(min(max(state.selfUpdateProgress, 0), 1) * 100))%")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
     }
 

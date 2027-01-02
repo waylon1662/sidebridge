@@ -423,9 +423,47 @@ struct AccountItem: Identifiable, Equatable, Decodable {
     let id: FlexibleID
     var appleId: String?
     var isPrimary: Bool?
+    var teamId: String?
     var teamName: String?
     var sessionMissing: Bool?
     var appCount: Int?
+}
+
+/// AppID 用量（overview 的 appIdUsage）：used/max/available
+/// 恒有具体数值；maxKnown=false 表示苹果没给上限（付费团队），
+/// max=0 不能当真上限展示。estimated=true 是服务器按已记录
+/// 应用估算的，不是苹果真查值，界面须标明。
+struct AppIdUsage: Equatable, Decodable {
+    var used: Int = 0
+    var max: Int = 0
+    var available: Int = 0
+    var freeLimit: Int?
+    var windowDays: Int?
+    var warning: Bool = false
+    var maxKnown: Bool = false
+    var stale: Bool = false
+    var estimated: Bool = false
+    var message: String?
+    var checkedAt: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case used, max, available, freeLimit, windowDays
+        case warning, maxKnown, stale, estimated, message, checkedAt
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        used = try c.decodeIfPresent(Int.self, forKey: .used) ?? 0
+        max = try c.decodeIfPresent(Int.self, forKey: .max) ?? 0
+        available = try c.decodeIfPresent(Int.self, forKey: .available) ?? 0
+        freeLimit = try c.decodeIfPresent(Int.self, forKey: .freeLimit)
+        windowDays = try c.decodeIfPresent(Int.self, forKey: .windowDays)
+        warning = try c.decodeIfPresent(Bool.self, forKey: .warning) ?? false
+        maxKnown = try c.decodeIfPresent(Bool.self, forKey: .maxKnown) ?? false
+        stale = try c.decodeIfPresent(Bool.self, forKey: .stale) ?? false
+        estimated = try c.decodeIfPresent(Bool.self, forKey: .estimated) ?? false
+        message = try c.decodeIfPresent(String.self, forKey: .message)
+        checkedAt = try c.decodeIfPresent(Int.self, forKey: .checkedAt)
+    }
 }
 
 // MARK: - 服务端状态 / 总览
@@ -445,6 +483,11 @@ struct ServerStatus: Equatable {
     var refreshWindowDays: Double?
     var mdnsEnabled: Bool?
     var notices: [String] = []
+    /// 证书数/上限：overview 只读服务器缓存真值（助手查苹果后回填），
+    /// 没缓存时为 nil，界面如实写未知，不编数字。
+    var certCount: Int?
+    var certLimit: Int?
+    var appIdUsage: AppIdUsage?
 
     var isEmpty: Bool { devices.isEmpty && apps.isEmpty && jobs.isEmpty }
 }
@@ -454,6 +497,7 @@ extension ServerStatus: Decodable {
         case devices, accounts, apps, jobs, notices
         case transport, transportMode, version
         case intervalHours, refreshWindowDays, mdnsEnabled
+        case certCount, certLimit, appIdUsage
     }
 
     init(from decoder: Decoder) throws {
@@ -470,6 +514,9 @@ extension ServerStatus: Decodable {
         intervalHours = try c.decodeIfPresent(Double.self, forKey: .intervalHours)
         refreshWindowDays = try c.decodeIfPresent(Double.self, forKey: .refreshWindowDays)
         mdnsEnabled = try c.decodeIfPresent(Bool.self, forKey: .mdnsEnabled)
+        certCount = try c.decodeIfPresent(Int.self, forKey: .certCount)
+        certLimit = try c.decodeIfPresent(Int.self, forKey: .certLimit)
+        appIdUsage = try c.decodeIfPresent(AppIdUsage.self, forKey: .appIdUsage)
         // notices 可能是字符串数组，也可能是对象数组；对象时取 message/text 字段。
         if let texts = try? c.decodeIfPresent([String].self, forKey: .notices) {
             notices = texts
@@ -513,6 +560,9 @@ extension ServerSettings: Decodable {
         intervalHours = try c.decodeIfPresent(Double.self, forKey: .intervalHours)
         refreshWindowDays = try c.decodeIfPresent(Double.self, forKey: .refreshWindowDays)
         mdnsEnabled = try c.decodeIfPresent(Bool.self, forKey: .mdnsEnabled)
+        certCount = try c.decodeIfPresent(Int.self, forKey: .certCount)
+        certLimit = try c.decodeIfPresent(Int.self, forKey: .certLimit)
+        appIdUsage = try c.decodeIfPresent(AppIdUsage.self, forKey: .appIdUsage)
         let versionInfo = try c.decodeIfPresent(FlexibleVersion.self, forKey: .version)
         version = versionInfo?.version
         versionGitSha = versionInfo?.gitSha

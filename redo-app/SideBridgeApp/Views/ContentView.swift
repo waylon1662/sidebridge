@@ -69,6 +69,18 @@ struct ContentView: View {
             Text("建议定期在小助手里导出备份，服务器或手机出问题时能恢复。每 7 天提醒一次。")
         }
         .onAppear { checkBackupReminder() }
+        .alert("有新版", isPresented: updatePromptBinding) {
+            Button("现在更新") {
+                Task { await state.installSelfUpdate() }
+            }
+            Button("以后再说", role: .cancel) {
+                state.dismissUpdatePrompt()
+            }
+        } message: {
+            Text("SideBridge 有新版（构建 \(state.updatePromptBuild ?? 0)），"
+                + "点「现在更新」就在手机上下载签名覆盖安装，不用电脑。"
+                + "需要直连/回环通。")
+        }
         .alert("提示", isPresented: errorAlertBinding) {
             Button("好", role: .cancel) {}
         } message: {
@@ -122,6 +134,18 @@ struct ContentView: View {
             UserDefaults.standard.set(now, forKey: key)
             showingBackupReminder = true
         }
+    }
+
+    /// 静默检查到新版的提示开关；点「以后再说」记下这个构建不再弹。
+    private var updatePromptBinding: Binding<Bool> {
+        Binding(
+            get: { state.updatePromptBuild != nil && !state.isSelfUpdating },
+            set: { presented in
+                if !presented, state.updatePromptBuild != nil {
+                    state.dismissUpdatePrompt()
+                }
+            }
+        )
     }
 
     /// 把 `errorMessage` 桥接成弹窗开关；关闭弹窗时清空错误信息。
