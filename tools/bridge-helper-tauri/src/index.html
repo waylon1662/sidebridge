@@ -423,6 +423,19 @@
   body{user-select:none;-webkit-user-select:none}
   input,textarea,[contenteditable]{user-select:text;-webkit-user-select:text}
   img,a{-webkit-user-drag:none;user-drag:none}
+  /* 信息流拉高（2027-01-03）：删问候行，设备/第二行缩小，队列日志行吃剩余高度 */
+  .app{gap:10px;padding:14px 24px 16px}
+  .devices>.card,.devices>.slot-empty{min-height:118px}
+  .devices .card{padding:12px 16px}
+  .devices .badges{margin-bottom:6px}
+  .devices .dev-actions{padding-top:8px}
+  .add-circle{width:44px;height:44px}
+  .row4>.card{padding:12px 15px}
+  .row4 .quota-row{margin-top:8px}
+  .row4 .quick{gap:6px;margin-top:8px}.row4 .quick .btn{padding:7px}
+  .row4 .install-drop{margin-top:8px;padding:7px}
+  .row4 .server-url{margin-top:8px}.row4 .muted{margin-top:5px}
+  .row2{flex:1;min-height:0}
 </style>
 </head>
 <body>
@@ -470,7 +483,7 @@
 <!-- 首页 -->
 <div class="app hidden" id="homePage">
   <div class="topbar">
-    <div class="glass brand"><img class="logo-img" src="app-icon.png" alt="签名助手图标"><div><b data-i18n="appName">签名助手</b><span id="brandVer">BridgeHelper · v0.6.35</span></div></div>
+    <div class="glass brand"><img class="logo-img" src="app-icon.png" alt="签名助手图标"><div><b data-i18n="appName">签名助手</b><span id="brandVer">BridgeHelper · v0.6.36</span></div></div>
     <div class="glass top-mid"><button class="usb-pill" id="usbPill" onclick="usbPillClick()" title="USB 发现设备">
       <span class="dot"></span><svg class="ic" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg><span id="usbText">未发现 USB 设备 · 插线自动显示</span></button></div>
     <div class="glass top-right">
@@ -481,8 +494,6 @@
       <button class="ghost-btn" onclick="openSettings()"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg><span data-i18n="settings">设置</span></button>
     </div>
   </div>
-
-  <div class="hello"><h1 id="greeting">早上好，Nolan</h1><p data-i18n="helloSub">这是你的设备连接与签名状态，一切运行正常。</p></div>
 
   <div class="devices" id="devices"></div>
 
@@ -534,7 +545,7 @@
 <script>
 const invoke = window.__TAURI__?.core?.invoke;
 // 界面版本号跟随程序本体（Tauri 配置），不写死，免得跟检查更新对不上；浏览器演示用兜底值
-let APP_VER='0.6.35';
+let APP_VER='0.6.36';
 // 禁网页痕迹（Nolan 2027-01-02）：右键菜单/拖拽全禁，输入框保留右键与选中
 const _isEditable=t=>t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.isContentEditable);
 document.addEventListener('contextmenu',e=>{if(!_isEditable(e.target))e.preventDefault();},true);
@@ -599,8 +610,6 @@ function renderHome(data){DATA=data;
   const notices=allNotices.filter(n=>!/备份/.test(n)||backupDue);
   if(notices.some(n=>/备份/.test(n)))localStorage.setItem('bh-backup-remind-at',Date.now());
   if(notices.length&&!renderHome._notified){renderHome._notified=1;notices.forEach((n,i)=>setTimeout(()=>toast2(n,'info'),600*i+400));}
-  const h=new Date().getHours();
-  document.getElementById('greeting').textContent=(h<12?t('morning'):h<18?t('afternoon'):t('evening'))+(LANG==='zh'?'，':', ')+'Nolan';
 }
 // 首页证书数补拉：overview 只带缓存，打开/刷新后接证书管理接口
 // 查苹果真值更新那一行（与管理弹窗同一接口、同一口径）；
