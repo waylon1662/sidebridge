@@ -99,6 +99,10 @@ jobs:
           sharing=$("$PB" -c "Print :UIFileSharingEnabled" "$APP/Info.plist")
           echo "UIFileSharingEnabled=$sharing"
           test "$sharing" = "true"
+          # 自更新比对靠包内构建号，必须等于本次 run 号
+          build_no=$("$PB" -c "Print :CFBundleVersion" "$APP/Info.plist")
+          echo "CFBundleVersion=$build_no run=${{ github.run_number }}"
+          test "$build_no" = "${{ github.run_number }}"
           test -f "$APP/Assets.car"
           ls "$APP"/AppIcon*.png
           file "$APP/SideBridge"

@@ -40,6 +40,11 @@ targets:
       properties:
         CFBundleName: SideBridge
         CFBundleDisplayName: SideBridge
+        # 版本号引用构建设置：MARKETING_VERSION 固定 1.0.0，
+        # CURRENT_PROJECT_VERSION 由 CI 传 github.run_number，
+        # 手机端自更新靠 CFBundleVersion 与发布 run 号比对，不能写死。
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDevelopmentRegion: zh-Hans
         CFBundleURLTypes:
           - CFBundleTypeRole: Editor
