@@ -1521,8 +1521,8 @@ async function switchId(btn,id){
     btn.disabled=false;btn.textContent='切换';}
 }
 // 证书：明细含序列号真值/机器名/到期，每张可删（二次确认+密码复核）
-async function openCerts(state){
-  openModal('证书管理');showLoading();
+async function openCerts(state,opts){
+  openModal('证书管理',false,{fresh:!!(opts&&opts.fresh)});showLoading();
   try{await ensureData();if(state==='error')throw new Error('连不上服务器');
     if(state==='empty')return showEmpty('📜','还没有证书','<div class="muted">添加 ID 并签名第一个应用后自动生成。</div>');
     let certs=null,certResp=null;
@@ -1547,7 +1547,7 @@ function deleteCert(serial,own){
     '确定删掉序列号 '+serial+' 这张证书？用这张证书签的应用会立即打不开，需要重新签名才能恢复。'
     +(own?'这张是本服务器正在用的，删掉后下次签名会自动生成新证书。':''),
     '/helper/api/admin/certificates/delete',
-    ()=>{STATUS=null;openCerts();},{serialNumber:serial});
+    ()=>{STATUS=null;openCerts(null,{fresh:true});},{serialNumber:serial});
 }
 // AppID
 async function openAppId(state){
