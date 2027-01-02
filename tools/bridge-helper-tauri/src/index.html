@@ -1,0 +1,2134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>签名助手 BridgeHelper</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;font-family:"Segoe UI","Microsoft YaHei UI","PingFang SC",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  /* 全局细半透明毛玻璃滚动条（所有可滚动区域统一） */
+  *{scrollbar-width:thin;scrollbar-color:rgba(165,205,255,.38) transparent}
+  ::-webkit-scrollbar{width:8px;height:8px;background:transparent}
+  ::-webkit-scrollbar-track{background:transparent;border-radius:99px}
+  ::-webkit-scrollbar-thumb{background:linear-gradient(180deg,rgba(190,220,255,.42),rgba(120,175,255,.28));border-radius:99px;border:2px solid transparent;background-clip:padding-box;backdrop-filter:blur(8px)}
+  ::-webkit-scrollbar-thumb:hover{background:linear-gradient(180deg,rgba(205,232,255,.62),rgba(140,195,255,.45));border:2px solid transparent;background-clip:padding-box}
+  ::-webkit-scrollbar-thumb:active{background:rgba(160,210,255,.7);border:2px solid transparent;background-clip:padding-box}
+  ::-webkit-scrollbar-corner{background:transparent}
+  html[data-theme="light"] *{scrollbar-color:rgba(70,120,190,.38) transparent}
+  html[data-theme="light"] ::-webkit-scrollbar-thumb{background:linear-gradient(180deg,rgba(90,140,210,.42),rgba(70,120,190,.28));border:2px solid transparent;background-clip:padding-box}
+  html[data-theme="light"] ::-webkit-scrollbar-thumb:hover{background:rgba(80,135,205,.55);border:2px solid transparent;background-clip:padding-box}
+  :root{
+    --ink:#f2f6ff;--sub:rgba(226,236,255,.62);--faint:rgba(226,236,255,.42);
+    --accent:#4da3ff;--accent2:#7cc4ff;--green:#34d399;--red:#fb7185;
+    --glass:linear-gradient(145deg,rgba(255,255,255,.13),rgba(255,255,255,.05) 45%,rgba(255,255,255,.08));
+    --stroke:rgba(255,255,255,.22);
+    --shadow:0 24px 60px rgba(2,8,30,.45),inset 0 1px 0 rgba(255,255,255,.35),inset 0 -1px 0 rgba(255,255,255,.06);
+  }
+  html,body{height:100%}
+  body{color:var(--ink);overflow:hidden;background:#0a1128}
+  /* 不透明背景：深蓝网格光晕 + 缓慢漂移的缎带 */
+  .bg{position:fixed;inset:0;background:
+    radial-gradient(900px 600px at 15% -10%,rgba(59,130,246,.5),transparent 60%),
+    radial-gradient(800px 550px at 90% 0%,rgba(14,165,233,.35),transparent 60%),
+    radial-gradient(1000px 700px at 50% 115%,rgba(37,99,235,.4),transparent 65%),
+    linear-gradient(160deg,#0d1b3e 0%,#0a1128 55%,#0b1734 100%)}
+  .ribbon{position:absolute;left:-20%;width:140%;height:220px;border-radius:50%;
+    background:linear-gradient(90deg,transparent,rgba(125,211,252,.20),rgba(255,255,255,.10),transparent);
+    filter:blur(28px);transform:rotate(-8deg);animation:drift 16s ease-in-out infinite alternate}
+  .ribbon.r1{top:12%}.ribbon.r2{top:58%;animation-delay:-6s;opacity:.7}.ribbon.r3{top:84%;animation-delay:-11s;opacity:.5}
+  @keyframes drift{from{transform:rotate(-8deg) translateX(-3%) translateY(0)}to{transform:rotate(-6deg) translateX(3%) translateY(26px)}}
+  .grain{position:absolute;inset:0;opacity:.5;background-image:radial-gradient(rgba(255,255,255,.05) 1px,transparent 1px);background-size:3px 3px;mix-blend-mode:overlay}
+  .app{position:relative;height:100%;display:flex;flex-direction:column;padding:22px 28px 24px;gap:18px}
+  .glass{background:var(--glass);border:1px solid var(--stroke);border-radius:26px;box-shadow:var(--shadow);
+    backdrop-filter:blur(22px) saturate(160%);-webkit-backdrop-filter:blur(22px) saturate(160%);position:relative}
+  .glass::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
+    background:linear-gradient(180deg,rgba(255,255,255,.22),transparent 32%)}
+  /* 顶栏三块 */
+  .topbar{display:flex;justify-content:space-between;align-items:stretch;gap:16px}
+  .brand{display:flex;align-items:center;gap:14px;padding:12px 22px 12px 16px;border-radius:999px}
+  .logo{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-family:Georgia,serif;font-style:italic;font-size:22px;
+    background:linear-gradient(145deg,rgba(255,255,255,.28),rgba(255,255,255,.08));border:1px solid rgba(255,255,255,.4);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.6),0 8px 20px rgba(2,8,30,.35)}
+  .brand b{font-size:19px;letter-spacing:.04em;display:block}
+  .brand span{font-size:12px;color:var(--sub)}
+  .top-mid{display:flex;align-items:center;padding:8px;border-radius:999px}
+  .pill-btn{display:inline-flex;align-items:center;gap:9px;border:none;cursor:pointer;color:#fff;font-size:16px;font-weight:600;
+    padding:13px 30px;border-radius:999px;background:linear-gradient(180deg,#63b3ff,#2f7fe8);
+    box-shadow:0 10px 26px rgba(47,127,232,.5),inset 0 1px 0 rgba(255,255,255,.55);
+    transition:transform .35s cubic-bezier(.34,1.8,.4,1),box-shadow .3s}
+  .pill-btn:hover{transform:translateY(-1px) scale(1.02)}
+  .pill-btn:active{transform:scale(.96)}
+  .top-right{display:flex;align-items:center;gap:8px;padding:8px;border-radius:999px}
+  .ghost-btn{display:inline-flex;align-items:center;gap:8px;border:1px solid transparent;background:transparent;color:var(--ink);
+    font-size:16px;padding:12px 24px;border-radius:999px;cursor:pointer;transition:all .3s cubic-bezier(.34,1.6,.4,1)}
+  .ghost-btn:hover{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.25)}
+  .ghost-btn.solid{background:rgba(255,255,255,.20);border-color:rgba(255,255,255,.3);box-shadow:inset 0 1px 0 rgba(255,255,255,.4)}
+  .ghost-btn:active{transform:scale(.95)}
+  svg.ic{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+  /* 问候 */
+  .hello h1{font-size:30px;font-weight:650;letter-spacing:.02em;text-shadow:0 4px 24px rgba(2,8,30,.5)}
+  .hello p{color:var(--sub);margin-top:6px;font-size:15px}
+  /* 设备卡：短卡等高，留空位 */
+  .devices{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+  .card{padding:22px 22px;min-height:196px;display:flex;flex-direction:column}
+  .badges{display:flex;gap:8px;margin-bottom:14px}
+  .badge{font-size:12.5px;padding:5px 13px;border-radius:999px;color:#a7f3d0;background:rgba(52,211,153,.16);
+    border:1px solid rgba(52,211,153,.45);box-shadow:inset 0 1px 0 rgba(255,255,255,.25)}
+  .badge::before{content:"●";font-size:8px;margin-right:6px;vertical-align:2px}
+  .dev-name{font-size:22px;font-weight:650;line-height:1.3;overflow-wrap:anywhere;word-break:break-word}
+  .dev-name small{display:block;font-size:13px;color:var(--faint);font-weight:400;margin-top:4px;line-height:1.45;overflow-wrap:anywhere;word-break:break-word}
+  .dev-name small:empty{display:none}
+  .dev-actions{margin-top:auto;display:flex;gap:10px;padding-top:18px}
+  .btn{border-radius:999px;padding:9px 16px;font-size:14.5px;white-space:nowrap;cursor:pointer;color:var(--ink);
+    background:rgba(255,255,255,.13);border:1px solid rgba(255,255,255,.28);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.35);transition:all .3s cubic-bezier(.34,1.6,.4,1);
+    display:inline-flex;align-items:center;gap:8px;justify-content:center}
+  .btn:hover{background:rgba(255,255,255,.22);transform:translateY(-1px)}
+  .btn:active{transform:scale(.95)}
+  .btn.primary{background:linear-gradient(180deg,#63b3ff,#2f7fe8);border-color:rgba(255,255,255,.35);color:#fff;font-weight:600;
+    box-shadow:0 8px 22px rgba(47,127,232,.45),inset 0 1px 0 rgba(255,255,255,.55)}
+  .add-card{align-items:center;justify-content:center;gap:14px;cursor:pointer;transition:transform .35s cubic-bezier(.34,1.6,.4,1)}
+  .add-card:hover{transform:translateY(-3px)}
+  .add-circle{width:88px;height:88px;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;
+    background:radial-gradient(circle at 32% 28%,rgba(255,255,255,.5),rgba(99,179,255,.55) 45%,rgba(47,127,232,.75));
+    border:1px solid rgba(255,255,255,.55);box-shadow:0 14px 34px rgba(47,127,232,.5),inset 0 2px 6px rgba(255,255,255,.6),inset 0 -8px 16px rgba(10,40,110,.35)}
+  .add-card span{font-size:17px;color:var(--sub)}
+  .slot-empty{border:1.5px dashed rgba(255,255,255,.16);border-radius:26px;min-height:196px}
+  .card-title{font-size:17px;font-weight:600;display:flex;align-items:center;gap:10px}
+  .card-title::before{content:"";width:9px;height:9px;border-radius:50%;background:var(--accent2);box-shadow:0 0 12px var(--accent2)}
+  .steps{display:flex;align-items:flex-start;margin-top:18px;padding:0 40px}
+  .step{display:flex;flex-direction:column;align-items:center;gap:10px;width:90px;flex:none}
+  .step .dot{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-size:17px;color:#fff;
+    background:radial-gradient(circle at 32% 28%,rgba(255,255,255,.45),rgba(52,211,153,.6) 50%,rgba(5,150,105,.8));
+    border:1px solid rgba(255,255,255,.5);box-shadow:0 8px 20px rgba(5,150,105,.4),inset 0 1px 3px rgba(255,255,255,.6)}
+  .step.now .dot{background:radial-gradient(circle at 32% 28%,rgba(255,255,255,.5),rgba(99,179,255,.6) 50%,rgba(47,127,232,.85));
+    box-shadow:0 8px 22px rgba(47,127,232,.55),inset 0 1px 3px rgba(255,255,255,.6)}
+  .step label{font-size:14.5px;color:#a7f3d0}
+  .step.now label{color:var(--accent2)}
+  .line{flex:1;height:5px;border-radius:99px;margin-top:19px;
+    background:linear-gradient(90deg,#34d399,#22d3ee,#4da3ff);box-shadow:0 0 14px rgba(77,163,255,.55)}
+  /* 下面三卡等高 */
+  .bottom{display:grid;grid-template-columns:1fr 1fr 1fr;gap:18px;flex:1;min-height:0}
+  .bottom .card{min-height:0;height:100%;padding:26px 28px}
+  .server-url{margin-top:24px;font-size:16.5px;word-break:break-all}
+  .muted{color:var(--sub);font-size:14px;line-height:1.8;margin-top:14px}
+  .quota-row{display:flex;align-items:center;gap:10px;margin-top:24px;font-size:16px}
+  .quota-row .sp{flex:1}
+  .icon-btn{width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.35);cursor:pointer;color:#fff;
+    background:radial-gradient(circle at 32% 28%,rgba(255,255,255,.4),rgba(99,179,255,.5) 55%,rgba(47,127,232,.7));
+    display:grid;place-items:center;transition:transform .3s cubic-bezier(.34,1.8,.4,1)}
+  .icon-btn:hover{transform:scale(1.12)}.icon-btn:active{transform:scale(.92)}
+  .icon-btn svg{width:17px;height:17px}
+  .manage{padding:7px 20px;font-size:14.5px}
+  .quick{display:flex;flex-direction:column;gap:14px;margin-top:20px}
+  .quick .btn{width:100%;padding:16px;font-size:16px}
+  /* 转圈 / 圆圈进度 */
+  .spinner{width:18px;height:18px;border-radius:50%;border:2.5px solid color-mix(in srgb,currentColor 28%,transparent);border-top-color:currentColor;
+    animation:spin .7s linear infinite;flex:none}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .ring{width:22px;height:22px;flex:none;transform:rotate(-90deg)}
+  .ring circle{fill:none;stroke-width:3;stroke-linecap:round}
+  .ring .track{stroke:color-mix(in srgb,currentColor 25%,transparent)}
+  .ring .bar{stroke:currentColor;stroke-dasharray:56.5;stroke-dashoffset:56.5;animation:ringfill 1.6s ease forwards}
+  @keyframes ringfill{to{stroke-dashoffset:12}}
+  /* toast 浮动报错：统一浮窗堆叠，新的在最上面，旧的往下排 */
+  .toast-stack{position:fixed;top:56px;left:50%;transform:translateX(-50%);z-index:90;pointer-events:none;
+    display:flex;flex-direction:column;align-items:center;gap:10px;width:min(760px,92vw)}
+  .toast{transform:translateY(-24px) scale(.97);opacity:0;pointer-events:none;max-width:100%;
+    display:flex;align-items:center;gap:12px;padding:15px 26px;border-radius:999px;font-size:15.5px;line-height:1.45;text-align:center;
+    background:linear-gradient(145deg,rgba(251,113,133,.32),rgba(190,24,60,.30));border:1px solid rgba(251,113,133,.6);
+    backdrop-filter:blur(20px) saturate(160%);box-shadow:0 18px 44px rgba(80,5,25,.5),inset 0 1px 0 rgba(255,255,255,.4);
+    transition:all .45s cubic-bezier(.34,1.5,.4,1)}
+  .toast.show{opacity:1;transform:none}
+  /* 登录页 */
+  .login-wrap{position:relative;height:100%;display:grid;place-items:center}
+  .login-card{width:520px;padding:46px 48px 42px;text-align:center;border-radius:34px}
+  .login-logo{width:84px;height:84px;margin:0 auto 18px;border-radius:26px;display:grid;place-items:center;
+    font-family:Georgia,serif;font-style:italic;font-size:40px;
+    background:linear-gradient(145deg,rgba(255,255,255,.3),rgba(255,255,255,.08));border:1px solid rgba(255,255,255,.45);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.65),0 16px 36px rgba(2,8,30,.4)}
+  .login-card h1{font-size:32px;letter-spacing:.06em}
+  .login-card .en{color:var(--sub);margin:6px 0 30px;font-size:14px;letter-spacing:.08em}
+  .field{text-align:left;margin-bottom:18px}
+  .field label{display:block;font-size:14.5px;color:var(--sub);margin-bottom:9px}
+  .field input{width:100%;padding:16px 20px;font-size:16.5px;color:var(--ink);border-radius:18px;outline:none;
+    background:rgba(6,14,38,.45);border:1px solid rgba(255,255,255,.24);
+    box-shadow:inset 0 2px 10px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.12);transition:border-color .25s,box-shadow .25s}
+  .field input:focus{border-color:var(--accent2);box-shadow:0 0 0 4px rgba(77,163,255,.25),inset 0 2px 10px rgba(0,0,0,.35)}
+  .field input::placeholder{color:var(--faint)}
+  .login-note{text-align:left;color:var(--faint);font-size:13.5px;margin:4px 0 24px}
+  .login-btn{width:100%;padding:17px;font-size:18px;border-radius:999px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .check-card{width:420px;padding:46px 48px 42px;text-align:center;border-radius:34px}
+  .check-card h1{font-size:28px;letter-spacing:.06em}
+  .check-spin{width:34px;height:34px;margin:26px auto 14px;display:block;color:var(--accent2)}
+  .check-note{color:var(--sub);font-size:14.5px}
+  .hidden{display:none!important}
+  .fade-in{animation:fadeUp .7s cubic-bezier(.22,1,.36,1) both}
+  @keyframes fadeUp{from{opacity:0;transform:translateY(18px) scale(.99)}to{opacity:1;transform:none}}
+
+  .overlay{position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:rgba(4,10,28,.45);backdrop-filter:blur(8px);opacity:0;pointer-events:none;transition:opacity .3s}
+  .overlay.show{opacity:1;pointer-events:auto}
+  .modal{width:min(640px,92vw);max-height:86vh;display:flex;flex-direction:column;padding:28px 30px;border-radius:30px;transform:translateY(16px) scale(.98);transition:transform .4s cubic-bezier(.34,1.4,.4,1)}
+  .overlay.show .modal{transform:none}
+  .modal.wide{width:min(760px,94vw)}
+  .modal-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px}
+  .modal-head h2{font-size:23px;line-height:1.2}
+  .close-x{flex:none;width:38px;height:38px;padding:0;border-radius:50%;display:grid;place-items:center;
+    border:1px solid rgba(255,255,255,.32);background:linear-gradient(145deg,rgba(255,255,255,.2),rgba(255,255,255,.07));
+    -webkit-backdrop-filter:blur(14px) saturate(160%);backdrop-filter:blur(14px) saturate(160%);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.5),inset 0 -8px 16px rgba(255,255,255,.06),0 8px 20px rgba(2,8,30,.28);
+    color:rgba(255,255,255,.82);font-size:21px;font-weight:300;line-height:1;cursor:pointer;outline:none;
+    transition:transform .38s cubic-bezier(.34,1.65,.4,1),background .25s ease,border-color .25s ease,color .2s ease,box-shadow .25s ease}
+  .close-x:hover{background:linear-gradient(145deg,rgba(255,99,99,.96),rgba(220,38,38,.92));border-color:rgba(255,255,255,.55);
+    color:#fff;transform:scale(1.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.65),0 10px 26px rgba(220,38,38,.48)}
+  .close-x:active{transform:scale(.9);transition-duration:.12s}
+  .close-x:focus-visible{box-shadow:0 0 0 4px rgba(255,99,99,.32),inset 0 1px 0 rgba(255,255,255,.5),0 8px 20px rgba(2,8,30,.28)}
+  .modal-body{overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding-right:4px}
+  .row{display:flex;align-items:center;gap:14px;padding:14px 16px;border-radius:20px;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18)}
+  .row img.app-icon{width:52px;height:52px;border-radius:13px;flex:none}
+  .icon-fallback{width:52px;height:52px;border-radius:13px;flex:none;display:grid;place-items:center;background:rgba(255,255,255,.14);color:var(--faint);font-size:11px;text-align:center}
+  .row-main{flex:1;min-width:0}.row-main b{display:block;font-size:16.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .row-main span{color:var(--sub);font-size:13.5px}.row-main .app-meta{display:block;line-height:1.55}
+  .empty,.errbox,.loadingbox{text-align:center;padding:38px 20px;color:var(--sub)}
+  .empty .big,.errbox .big{font-size:42px;margin-bottom:12px}
+  .errbox{color:#fecdd3}.skeleton{height:76px;border-radius:20px;background:linear-gradient(100deg,rgba(255,255,255,.07) 40%,rgba(255,255,255,.18) 50%,rgba(255,255,255,.07) 60%);background-size:200% 100%;animation:sk 1.2s infinite}
+  @keyframes sk{to{background-position:-200% 0}}
+  .seg{display:flex;background:rgba(6,14,38,.45);border:1px solid rgba(255,255,255,.2);border-radius:999px;padding:5px;gap:5px}
+  .seg button{flex:1;border:none;background:transparent;color:var(--sub);padding:11px;border-radius:999px;font-size:15.5px;cursor:pointer;transition:all .3s}
+  .seg button.on{background:linear-gradient(180deg,#63b3ff,#2f7fe8);color:#fff;font-weight:600;box-shadow:0 6px 18px rgba(47,127,232,.45)}
+  .opt{width:100%;text-align:left;padding:15px 20px;border-radius:18px;cursor:pointer;color:var(--ink);font-size:16px;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.2);transition:all .3s}
+  .opt.on{background:linear-gradient(180deg,rgba(99,179,255,.85),rgba(47,127,232,.85));border-color:rgba(255,255,255,.4);font-weight:600}
+  .sec-title{font-size:15px;color:var(--sub);margin:8px 0 2px}
+  .logline{font-family:Consolas,monospace;font-size:13px;line-height:1.45;color:var(--sub);padding:9px 14px;border-radius:12px;background:rgba(6,14,38,.4);word-break:break-all;display:flex;align-items:center;min-height:38px;box-sizing:border-box}
+  .upd-notes{padding:16px 20px;border-radius:20px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);text-align:left}
+  .upd-notes b{display:block;font-size:15.5px;margin-bottom:8px}
+  .upd-notes ul{margin:0;padding-left:20px;color:var(--sub);font-size:14.5px;line-height:1.75}
+  html[data-theme="light"] .upd-notes{background:rgba(255,255,255,.55);border-color:rgba(90,130,200,.25)}
+  .toast.ok{background:linear-gradient(145deg,rgba(52,211,153,.35),rgba(5,150,105,.3));border-color:rgba(52,211,153,.6)}
+  .toast.info{background:linear-gradient(145deg,rgba(99,179,255,.35),rgba(47,127,232,.3));border-color:rgba(125,211,252,.6)}
+  .toast button{border:1px solid rgba(255,255,255,.5);background:rgba(255,255,255,.18);color:#fff;border-radius:999px;padding:6px 16px;cursor:pointer;font-size:14px}
+  .wiz-line{height:6px;border-radius:99px;background:rgba(255,255,255,.15);overflow:hidden}
+  .wiz-bar{height:100%;border-radius:99px;background:linear-gradient(90deg,#34d399,#22d3ee,#4da3ff);box-shadow:0 0 14px rgba(77,163,255,.7);transition:width .6s cubic-bezier(.22,1,.36,1)}
+  .drop{border:2px dashed rgba(255,255,255,.3);border-radius:22px;padding:36px;text-align:center;color:var(--sub);cursor:pointer}
+  .drop:hover{border-color:var(--accent2);background:rgba(99,179,255,.08)}
+  .btn:disabled{opacity:.55;cursor:default;transform:none}
+  .code-input{text-align:center;font-size:30px!important;letter-spacing:.45em;font-weight:650}
+  .wiz-prog{margin-top:4px}
+  .wiz-prog .wiz-line{margin:8px 0 4px}
+  .wiz-stage{height:4px;border-radius:99px;background:rgba(255,255,255,.12);overflow:hidden}
+  .wiz-stage>div{height:100%;background:var(--accent2);border-radius:99px;transition:width .5s}
+  .inst-prog{margin-top:14px;text-align:left}
+  .inst-stage{margin-top:10px}
+  .inst-stage-head{display:flex;align-items:center;gap:10px;font-size:14px;color:var(--sub)}
+  .inst-stage-head b{color:var(--ink)}
+  .inst-indet{height:100%;width:38%;border-radius:99px;background:var(--accent2);animation:instSlide 1.2s ease-in-out infinite alternate}
+  @keyframes instSlide{from{margin-left:0}to{margin-left:62%}}
+  .check-row{display:flex;align-items:center;gap:10px;color:var(--sub);font-size:15px;cursor:pointer}
+  .check-row input{width:19px;height:19px;accent-color:#2f7fe8}
+
+  /* 自定义标题栏：与界面融合，无白色边 */
+  .titlebar{position:fixed;top:0;left:0;right:0;height:40px;z-index:80;display:flex;align-items:center;justify-content:space-between;
+    padding:0 14px 0 18px;background:linear-gradient(180deg,rgba(13,27,62,.85),rgba(10,17,40,.55));
+    backdrop-filter:blur(20px) saturate(160%);-webkit-backdrop-filter:blur(20px) saturate(160%);
+    border-bottom:1px solid rgba(255,255,255,.10);user-select:none}
+  .titlebar .tb-title{font-size:13.5px;color:var(--sub);letter-spacing:.05em;display:flex;gap:9px;align-items:center;pointer-events:none}
+  .titlebar .tb-title b{color:var(--ink);font-size:13.5px}
+  .tb-dots{display:flex;gap:9px;align-items:center}
+  .tb-dot{width:15px;height:15px;border-radius:50%;border:1px solid rgba(0,0,0,.18);cursor:pointer;display:grid;place-items:center;
+    font-size:10px;line-height:1;color:transparent;transition:all .22s cubic-bezier(.34,1.6,.4,1);padding:0}
+  .tb-dot.close{background:radial-gradient(circle at 35% 30%,#ff8a80,#ff5f57 60%,#e0443e)}
+  .tb-dot.min{background:radial-gradient(circle at 35% 30%,#ffd97a,#febc2e 60%,#e09f1f)}
+  .tb-dot.max{background:radial-gradient(circle at 35% 30%,#7ee787,#28c840 60%,#1da332)}
+  .tb-dots:hover .tb-dot{color:rgba(0,0,0,.55)}
+  .tb-dot:hover{transform:scale(1.18)}
+  .tb-dot:active{transform:scale(.92)}
+  body{padding-top:40px}
+  .app{height:calc(100% - 0px)}
+  .login-wrap{height:100%}
+  /* toast 到期收回 */
+  .toast.retract{opacity:0!important;transform:translateY(-14px) scale(.96)!important;transition:all .22s ease-in!important}
+  /* 浅色模式 */
+  html[data-theme="light"]{
+    --ink:#12233f;--sub:rgba(30,50,85,.68);--faint:rgba(30,50,85,.45);
+    --glass:linear-gradient(145deg,rgba(255,255,255,.72),rgba(255,255,255,.45) 45%,rgba(255,255,255,.6));
+    --stroke:rgba(255,255,255,.75);
+    --shadow:0 24px 60px rgba(70,110,180,.22),inset 0 1px 0 rgba(255,255,255,.9),inset 0 -1px 0 rgba(255,255,255,.4);
+  }
+  html[data-theme="light"] body{background:#dbe7fa}
+  html[data-theme="light"] .bg{background:
+    radial-gradient(900px 600px at 15% -10%,rgba(147,197,253,.65),transparent 60%),
+    radial-gradient(800px 550px at 90% 0%,rgba(125,211,252,.5),transparent 60%),
+    radial-gradient(1000px 700px at 50% 115%,rgba(165,180,252,.5),transparent 65%),
+    linear-gradient(160deg,#eaf2ff 0%,#dbe7fa 55%,#e3eeff 100%)}
+  html[data-theme="light"] .titlebar{background:linear-gradient(180deg,rgba(234,242,255,.9),rgba(219,231,250,.6));border-bottom-color:rgba(90,130,200,.18)}
+  html[data-theme="light"] .hello h1{text-shadow:none}
+  html[data-theme="light"] .btn{background:rgba(255,255,255,.55);border-color:rgba(90,130,200,.35);box-shadow:inset 0 1px 0 rgba(255,255,255,.9)}
+  html[data-theme="light"] .btn:hover{background:rgba(255,255,255,.8)}
+  html[data-theme="light"] .btn.primary{background:linear-gradient(180deg,#63b3ff,#2f7fe8);color:#fff}
+  html[data-theme="light"] .ghost-btn:hover{background:rgba(255,255,255,.6);border-color:rgba(90,130,200,.3)}
+  html[data-theme="light"] .ghost-btn.solid{background:rgba(255,255,255,.75);border-color:rgba(90,130,200,.3)}
+  html[data-theme="light"] .field input{background:rgba(255,255,255,.75);border-color:rgba(90,130,200,.35);box-shadow:inset 0 2px 8px rgba(90,130,200,.12)}
+  html[data-theme="light"] .row{background:rgba(255,255,255,.55);border-color:rgba(90,130,200,.25)}
+  html[data-theme="light"] .seg{background:rgba(255,255,255,.55);border-color:rgba(90,130,200,.3)}
+  html[data-theme="light"] .opt{background:rgba(255,255,255,.55);border-color:rgba(90,130,200,.25)}
+  html[data-theme="light"] .logline{background:rgba(255,255,255,.6)}
+  html[data-theme="light"] .slot-empty{border-color:rgba(90,130,200,.35)}
+  html[data-theme="light"] .overlay{background:rgba(120,155,220,.35)}
+  html[data-theme="light"] .badge{color:#047857}
+  html[data-theme="light"] .step label{color:#047857}
+  html[data-theme="light"] .step.now label{color:#1d6fe0}
+  html[data-theme="light"] .close-x{color:rgba(18,35,63,.75);border-color:rgba(90,130,200,.35);background:linear-gradient(145deg,rgba(255,255,255,.8),rgba(255,255,255,.45))}
+  html[data-theme="light"] .close-x:hover{color:#fff}
+  html[data-theme="light"] .skeleton{background:linear-gradient(100deg,rgba(90,130,200,.12) 40%,rgba(255,255,255,.7) 50%,rgba(90,130,200,.12) 60%);background-size:200% 100%}
+  html[data-theme="light"] .errbox{color:#be123c}
+  html[data-theme="light"] .toast{color:#12233f}
+  html[data-theme="light"] .spinner{border-color:rgba(47,127,232,.28);border-top-color:#1f6fe0}
+  html[data-theme="light"] .btn.primary .spinner,html[data-theme="light"] .pill-btn .spinner{border-color:rgba(255,255,255,.4);border-top-color:#fff}
+  html[data-theme="light"] .toast button{color:#12233f;border-color:rgba(18,35,63,.4);background:rgba(255,255,255,.5)}
+
+  /* 弹窗关闭：苹果红点，悬停浮现 × */
+  .close-x{width:17px;height:17px;font-size:12px;font-weight:600;color:transparent;
+    background:radial-gradient(circle at 35% 30%,#ff8a80,#ff5f57 60%,#e0443e);
+    border:1px solid rgba(0,0,0,.18);box-shadow:inset 0 1px 2px rgba(255,255,255,.55),0 3px 8px rgba(224,68,62,.4)}
+  .close-x:hover{color:rgba(90,10,8,.85);transform:scale(1.2);
+    background:radial-gradient(circle at 35% 30%,#ff8a80,#ff5f57 60%,#e0443e);
+    border-color:rgba(0,0,0,.18);box-shadow:inset 0 1px 2px rgba(255,255,255,.55),0 4px 12px rgba(224,68,62,.55)}
+  .close-x:active{transform:scale(.92)}
+  html[data-theme="light"] .close-x{color:transparent;border-color:rgba(0,0,0,.18);
+    background:radial-gradient(circle at 35% 30%,#ff8a80,#ff5f57 60%,#e0443e)}
+  html[data-theme="light"] .close-x:hover{color:rgba(90,10,8,.85)}
+
+  /* 圆点放大、符号严格居中（SVG） */
+  .tb-dots{gap:11px}
+  .tb-dot{width:23px;height:23px;display:flex;align-items:center;justify-content:center}
+  .tb-dot svg{width:13px;height:13px;display:block;opacity:0;transition:opacity .18s}
+  .tb-dots:hover .tb-dot svg{opacity:1}
+  .close-x{width:25px;height:25px;display:flex;align-items:center;justify-content:center}
+  .close-x svg{width:14px;height:14px;display:block;opacity:0;transition:opacity .18s}
+  .close-x:hover svg{opacity:1}
+  /* 中间行：队列 + 安装 IPA 并列 */
+  .mid{display:grid;grid-template-columns:1.35fr 1fr;gap:18px}
+  .mid .card{min-height:0;padding:20px 24px}
+  .queue-list{display:flex;flex-direction:column;gap:9px;margin-top:14px;overflow:hidden}
+  .q-row{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:16px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);font-size:14.5px}
+  html[data-theme="light"] .q-row{background:rgba(255,255,255,.55);border-color:rgba(90,130,200,.25)}
+  .q-row .qm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .q-row .qm span{color:var(--sub);font-size:13px;margin-left:8px}
+  .q-badge{font-size:12px;padding:4px 12px;border-radius:999px;flex:none;border:1px solid}
+  .q-queued{color:#fde68a;background:rgba(245,158,11,.16);border-color:rgba(245,158,11,.45)}
+  .q-running{color:#a5f3fc;background:rgba(34,211,238,.16);border-color:rgba(34,211,238,.5)}
+  .q-done{color:#a7f3d0;background:rgba(52,211,153,.16);border-color:rgba(52,211,153,.45)}
+  .q-failed{color:#fecdd3;background:rgba(251,113,133,.16);border-color:rgba(251,113,133,.5)}
+  .q-empty{color:var(--faint);font-size:14.5px;padding:16px 4px 6px}
+  .install-drop{margin-top:14px;border:2px dashed rgba(255,255,255,.28);border-radius:20px;padding:18px;text-align:center;color:var(--sub);cursor:pointer;transition:all .3s}
+  .install-drop:hover{border-color:var(--accent2);background:rgba(99,179,255,.10);color:var(--ink)}
+  html[data-theme="light"] .install-drop{border-color:rgba(90,130,200,.4)}
+  .install-dev{display:flex;gap:9px;margin-top:12px;flex-wrap:wrap}
+  .install-dev button{flex:1}
+  /* 设备卡圆圈刷新图标 */
+  .refresh-icon{width:40px;height:40px;flex:none;border-radius:50%;display:grid;place-items:center;cursor:pointer;color:var(--ink);
+    background:rgba(255,255,255,.13);border:1px solid rgba(255,255,255,.28);box-shadow:inset 0 1px 0 rgba(255,255,255,.35);
+    transition:all .3s cubic-bezier(.34,1.6,.4,1)}
+  .refresh-icon:hover{background:rgba(255,255,255,.24);transform:translateY(-1px)}
+  .refresh-icon:active{transform:scale(.92)}
+  .refresh-icon svg{width:19px;height:19px}
+  .refresh-icon.spinning svg{animation:spin .7s linear infinite}
+  .refresh-icon:disabled{opacity:.75;cursor:default}
+  html[data-theme="light"] .refresh-icon{background:rgba(255,255,255,.55);border-color:rgba(90,130,200,.35)}
+  /* 顶栏 USB 发现区 */
+  .top-mid{padding:8px 10px}
+  .usb-pill{display:inline-flex;align-items:center;gap:10px;border:1px dashed rgba(255,255,255,.35);cursor:pointer;
+    color:var(--sub);font-size:15px;padding:12px 24px;border-radius:999px;background:rgba(255,255,255,.06);
+    transition:all .35s cubic-bezier(.34,1.6,.4,1);white-space:nowrap}
+  .usb-pill:hover{background:rgba(255,255,255,.14);color:var(--ink)}
+  .usb-pill.found{border-style:solid;border-color:rgba(52,211,153,.55);color:#fff;font-weight:600;
+    background:linear-gradient(180deg,rgba(52,211,153,.85),rgba(5,150,105,.85));
+    box-shadow:0 10px 26px rgba(5,150,105,.45),inset 0 1px 0 rgba(255,255,255,.5)}
+  .usb-pill .dot{width:9px;height:9px;border-radius:50%;background:var(--faint);flex:none}
+  .usb-pill.found .dot{background:#fff;box-shadow:0 0 10px #fff}
+  .usb-pill.scanning svg{animation:spin .8s linear infinite}
+  html[data-theme="light"] .usb-pill{border-color:rgba(90,130,200,.45)}
+  .app{gap:14px;padding:18px 28px 20px}
+  .card{min-height:172px}
+  .slot-empty{min-height:172px}
+  /* 一屏放下：整体压缩 */
+  .hello h1{font-size:26px}.hello p{margin-top:3px;font-size:14px}
+  .card{min-height:148px;padding:18px 20px}.slot-empty{min-height:148px}
+  .add-circle{width:62px;height:62px;font-size:32px}.add-card{gap:9px}
+  .badges{margin-bottom:10px}.dev-actions{padding-top:12px}
+  .mid .card{padding:16px 20px}.queue-list{gap:7px;margin-top:11px}.q-row{padding:7px 13px}
+  .install-drop{padding:12px;margin-top:11px}.install-dev{margin-top:9px}
+  .bottom .card{padding:19px 24px}.quota-row{margin-top:15px}
+  .server-url{margin-top:15px}.muted{margin-top:9px}
+  .quick{gap:10px;margin-top:14px}.quick .btn{padding:11px}
+  .brand{padding:9px 20px 9px 13px}.logo{width:38px;height:38px}
+  /* 十条修正 2026-12-31 */
+  .row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:18px}
+  .row3 .card{min-height:0;padding:19px 24px}
+  .quota-capsule{margin-left:auto;width:104px;flex:none;display:flex;align-items:center;gap:4px;padding:4px;border-radius:999px;
+    background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.26);box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+  .quota-capsule .icon-btn{flex:1;width:auto;height:34px;border-radius:999px}
+  .quota-capsule.single .icon-btn{flex:1}
+  html[data-theme="light"] .quota-capsule{background:rgba(255,255,255,.55);border-color:rgba(90,130,200,.3)}
+  html[data-theme="light"] .icon-btn{background:linear-gradient(180deg,#4da3ff,#1f6fe0);border-color:rgba(31,111,224,.5)}
+
+  /* 首页重排 2026-12-31：第二行四卡（服务器/额度/安装/快速），第三行队列/日志 */
+  .row4{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:14px}
+  .row2{display:grid;grid-template-columns:1.55fr 1fr;gap:14px;flex:1;min-height:0}
+  .row4 .card,.row2 .card{min-height:0;padding:16px 18px}
+  .row4 .quota-row{margin-top:13px;font-size:15px}
+  .row4 #curId{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .quota-capsule{width:104px}
+  .row4 .btn.manage{width:104px;flex:none;padding:8px 0;text-align:center}
+  .row4 .install-drop{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;margin-top:12px;padding:10px}
+  .row4 .quick{gap:8px;margin-top:12px}.row4 .quick .btn{padding:9px;font-size:15px}
+  .row4 .server-url{margin-top:12px;font-size:15px;word-break:break-all}
+  .row4 .badges{margin:12px 0 0!important}
+  .switch{position:relative;width:52px;height:30px;flex:none;border-radius:999px;cursor:pointer;padding:0;
+    border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.16);transition:all .3s cubic-bezier(.34,1.6,.4,1)}
+  .switch::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;
+    background:linear-gradient(180deg,#fff,#dbe7fa);box-shadow:0 3px 8px rgba(2,8,30,.35);transition:all .3s cubic-bezier(.34,1.6,.4,1)}
+  .switch.on{background:linear-gradient(180deg,#63b3ff,#2f7fe8);border-color:rgba(255,255,255,.4)}
+  .switch.on::after{left:25px}
+  .switch:disabled{opacity:.6;cursor:default}
+  .switch.busy::after{animation:spin .7s linear infinite}
+  .log-card-list{display:flex;flex-direction:column;gap:7px;margin-top:13px;overflow:hidden}
+  .log-card-list .logline{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .log-card-btn{margin-top:auto;padding-top:12px}
+  .log-card-btn .btn{width:100%;padding:11px}
+  .logo-img{width:38px;height:38px;border-radius:11px;flex:none;box-shadow:0 8px 20px rgba(2,8,30,.35)}
+  .login-logo-img{width:84px;height:84px;margin:0 auto 18px;border-radius:24px;display:block;box-shadow:0 16px 36px rgba(2,8,30,.4)}
+
+  /* 2026-12-31 三条：队列/日志平分；设备行与第二行同为四列同间距，列宽行间对齐 */
+  .devices,.row4{grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+  .row2{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}
+  .devices>.card,.devices>.slot-empty,.row4>.card,.row2>.card{min-width:0}
+  /* 深浅色切换移到首页：与设置按钮同在一个胶囊里 */
+  .theme-seg{display:flex;align-items:center;gap:4px;padding:4px;border-radius:999px;
+    background:rgba(6,14,38,.38);border:1px solid rgba(255,255,255,.20);box-shadow:inset 0 1px 6px rgba(0,0,0,.25)}
+  .theme-seg button{border:none;background:transparent;color:var(--sub);font-size:14.5px;padding:8px 17px;border-radius:999px;cursor:pointer;
+    display:inline-flex;align-items:center;gap:6px;transition:all .3s cubic-bezier(.34,1.6,.4,1)}
+  .theme-seg button svg{width:16px;height:16px}
+  .theme-seg button:hover{color:var(--ink)}
+  .theme-seg button.on{background:linear-gradient(180deg,#63b3ff,#2f7fe8);color:#fff;font-weight:600;
+    box-shadow:0 6px 18px rgba(47,127,232,.45),inset 0 1px 0 rgba(255,255,255,.55)}
+  .theme-seg button:active{transform:scale(.94)}
+  html[data-theme="light"] .theme-seg{background:rgba(255,255,255,.55);border-color:rgba(90,130,200,.3);box-shadow:inset 0 1px 6px rgba(90,130,200,.15)}
+  .info-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .info-cell{padding:12px 16px;border-radius:18px;background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.18);min-width:0}
+  .info-cell span{display:block;font-size:13.5px;color:var(--sub)}
+  .info-cell b{display:block;margin-top:3px;font-size:15.5px;font-weight:600;word-break:break-all}
+  html[data-theme="light"] .info-cell{background:rgba(255,255,255,.55);border-color:rgba(90,130,200,.25)}
+  /* 去网页痕迹（Nolan 2027-01-02）：禁选中/拖拽，输入框保留可选中编辑 */
+  body{user-select:none;-webkit-user-select:none}
+  input,textarea,[contenteditable]{user-select:text;-webkit-user-select:text}
+  img,a{-webkit-user-drag:none;user-drag:none}
+</style>
+</head>
+<body>
+<div class="bg"><div class="ribbon r1"></div><div class="ribbon r2"></div><div class="ribbon r3"></div><div class="grain"></div></div>
+<div class="titlebar" data-tauri-drag-region>
+  <div class="tb-title" data-tauri-drag-region><b data-i18n="appName">签名助手</b><span>BridgeHelper</span></div>
+  <div class="tb-dots">
+    <button class="tb-dot min" title="最小化" onclick="winCtl('min')"><svg viewBox="0 0 12 12" fill="none" stroke="rgba(100,60,0,.9)" stroke-width="2" stroke-linecap="round"><path d="M2 6 H10"/></svg></button>
+    <button class="tb-dot max" title="最大化" onclick="winCtl('max')"><svg viewBox="0 0 12 12" fill="none" stroke="rgba(0,80,20,.9)" stroke-width="2" stroke-linecap="round"><path d="M6 2 V10 M2 6 H10"/></svg></button>
+    <button class="tb-dot close" title="关闭" onclick="winCtl('close')"><svg viewBox="0 0 12 12" fill="none" stroke="rgba(90,10,8,.9)" stroke-width="2" stroke-linecap="round"><path d="M2.5 2.5 L9.5 9.5 M9.5 2.5 L2.5 9.5"/></svg></button>
+  </div>
+</div>
+<div class="toast-stack" id="toastStack"></div>
+<div class="overlay" id="overlay" onclick="if(event.target===this)goBack()"><div class="glass modal" id="modalBox"><div class="modal-head"><h2 id="modalTitle"></h2><button class="close-x" onclick="goBack()" aria-label="关闭" title="关闭"><svg viewBox="0 0 12 12" fill="none" stroke="rgba(90,10,8,.9)" stroke-width="2" stroke-linecap="round"><path d="M2.5 2.5 L9.5 9.5 M9.5 2.5 L2.5 9.5"/></svg></button></div><div class="modal-body" id="modalBody"></div></div></div>
+
+<!-- 启动检查页：先查记住的登录，未登录才转登录页，已登录直接进首页，不闪登录页 -->
+<div class="login-wrap" id="checkPage">
+  <div class="glass check-card fade-in">
+    <img class="login-logo-img" src="app-icon.png" alt="签名助手图标">
+    <h1 data-i18n="appName">签名助手</h1>
+    <div class="en">BridgeHelper</div>
+    <span class="spinner check-spin"></span>
+    <div class="check-note" data-i18n="checkingLogin">正在检查登录状态…</div>
+  </div>
+</div>
+
+<!-- 登录页 -->
+<div class="login-wrap hidden" id="loginPage">
+  <div class="glass login-card fade-in">
+    <img class="login-logo-img" src="app-icon.png" alt="签名助手图标">
+    <h1 data-i18n="appName">签名助手</h1>
+    <div class="en">BridgeHelper</div>
+    <div class="field"><label data-i18n="serverAddr">服务器地址</label><input id="server" data-i18n-ph="serverPh" placeholder="https://你的服务器" value="https://sr.aurorlab.com"></div>
+    <div class="field"><label data-i18n="adminPw">管理员密码</label><input id="password" type="password" data-i18n-ph="pwPh" placeholder="请输入管理员密码"></div>
+    <div class="login-note" data-i18n="loginNote">登录后记住登录态 30 天：令牌存系统凭据库，不存明文密码。</div>
+    <button class="btn primary login-btn" id="loginBtn" onclick="doLogin()" data-i18n="login">登录</button>
+    <div style="display:flex;gap:12px;margin-top:12px">
+      <button class="btn" style="flex:1;padding:13px" onclick="checkUpdate(this)" data-i18n="checkUpdate">检查更新</button>
+      <button class="btn" style="flex:1;padding:13px" onclick="retryLogin(this)">重试连接</button>
+    </div>
+    <div class="login-note">连不上服务器时先查网络和代理，也可以先检查更新升到新版再登录。</div>
+  </div>
+</div>
+
+<!-- 首页 -->
+<div class="app hidden" id="homePage">
+  <div class="topbar">
+    <div class="glass brand"><img class="logo-img" src="app-icon.png" alt="签名助手图标"><div><b data-i18n="appName">签名助手</b><span id="brandVer">BridgeHelper · v0.6.33</span></div></div>
+    <div class="glass top-mid"><button class="usb-pill" id="usbPill" onclick="usbPillClick()" title="USB 发现设备">
+      <span class="dot"></span><svg class="ic" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg><span id="usbText">未发现 USB 设备 · 插线自动显示</span></button></div>
+    <div class="glass top-right">
+      <div class="theme-seg" role="group" aria-label="外观模式">
+        <button data-theme-val="dark" onclick="setTheme('dark')"><svg class="ic" viewBox="0 0 24 24"><path d="M20 13.5A8.5 8.5 0 1 1 10.5 4a7 7 0 0 0 9.5 9.5z"/></svg><span data-i18n="dark">深色</span></button>
+        <button data-theme-val="light" onclick="setTheme('light')"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7"/></svg><span data-i18n="light">浅色</span></button>
+      </div>
+      <button class="ghost-btn" onclick="openSettings()"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg><span data-i18n="settings">设置</span></button>
+    </div>
+  </div>
+
+  <div class="hello"><h1 id="greeting">早上好，Nolan</h1><p data-i18n="helloSub">这是你的设备连接与签名状态，一切运行正常。</p></div>
+
+  <div class="devices" id="devices"></div>
+
+
+  <div class="row4">
+    <div class="glass card">
+      <div class="card-title" data-i18n="server">服务器</div>
+      <div class="badges" style="margin:16px 0 0"><span class="badge" data-i18n="connected">已连接</span></div>
+      <div class="server-url" id="serverUrl">https://test.aurorlab.com</div>
+      <div class="muted" data-i18n="serverNote">签名在你的服务器上完成，私钥不出服务器。</div>
+    </div>
+    <div class="glass card">
+      <div class="card-title" data-i18n="quota">签名额度</div>
+      <div class="quota-row"><span id="curId">当前 ID —</span>
+        <span class="quota-capsule" id="quotaCapsule">
+          <button class="icon-btn" id="switchIdBtn" title="切换 ID" onclick="openSwitchId()"><svg class="ic" viewBox="0 0 24 24"><path d="M4 8h13M13 4l4 4-4 4M20 16H7M11 12l-4 4 4 4"/></svg></button>
+          <button class="icon-btn" title="添加 ID" onclick="openAddId()"><svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        </span>
+      </div>
+      <div class="quota-row"><span id="certCount">证书 — / —</span><span class="sp"></span><button class="btn manage" onclick="openCerts()" data-i18n="manage">管理</button></div>
+      <div class="quota-row"><span id="appidCount">AppID — / 10</span><span class="sp"></span><button class="btn manage" onclick="openAppId()" data-i18n="manage">管理</button></div>
+    </div>
+    <div class="glass card">
+      <div class="card-title">安装 IPA</div>
+      <div class="install-drop" onclick="pickInstallDevice()">📦<div style="margin-top:6px">选择 IPA 安装到设备</div><div style="font-size:13px;color:var(--faint)">点进去再选装到哪台，图标自动从 IPA 提取</div></div>
+    </div>
+    <div class="glass card">
+      <div class="card-title" data-i18n="quick">快速操作</div>
+      <div class="quick">
+        <button class="btn" id="refreshBtn" onclick="doRefresh(this)" data-i18n="refreshStatus">刷新状态</button>
+        <button class="btn" onclick="renewAll(this)" data-i18n="renewAll">一键续签全部</button>
+        <button class="btn" onclick="logout()" data-i18n="logout">退出并忘记此服务器</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="row2">
+    <div class="glass card">
+      <div class="card-title">签名队列</div>
+      <div class="queue-list" id="queueList"><div class="q-empty">队列空着，没有排队或进行中的签名任务。</div></div>
+    </div>
+    <div class="glass card">
+      <div class="card-title" data-i18n="logs">日志</div>
+      <div class="log-card-list" id="logCardList"></div>
+      <div class="log-card-btn"><button class="btn" onclick="openLogs()">查看全部日志</button></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const invoke = window.__TAURI__?.core?.invoke;
+// 界面版本号跟随程序本体（Tauri 配置），不写死，免得跟检查更新对不上；浏览器演示用兜底值
+let APP_VER='0.6.33';
+// 禁网页痕迹（Nolan 2027-01-02）：右键菜单/拖拽全禁，输入框保留右键与选中
+const _isEditable=t=>t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.isContentEditable);
+document.addEventListener('contextmenu',e=>{if(!_isEditable(e.target))e.preventDefault();},true);
+document.addEventListener('dragstart',e=>e.preventDefault(),true);
+document.addEventListener('selectstart',e=>{if(!_isEditable(e.target))e.preventDefault();},true);
+window.__TAURI__?.app?.getVersion?.().then(v=>{if(v){APP_VER=v;const b=document.getElementById('brandVer');if(b)b.textContent='BridgeHelper · v'+v;}}).catch(()=>{});
+const errText=e=>(e&&e.message)?e.message:String(e??'未知错误');
+async function invokeCmd(cmd,args){ // 后端命令统一入口：无后端如实报错，绝不假成功
+  if(!invoke)throw new Error('浏览器演示没有后端，「'+cmd+'」请在签名助手程序里操作');
+  return await invoke(cmd,args||{});
+}
+let _toastSeq=0;
+let session = {server:'', token:''};
+// 浏览器预览/截图用演示数据（与测试服务器一致）；Tauri 内走真实接口
+const DEMO = {devices:[
+  {name:'玉璋 iPad',pairingTypes:['lockdown','rp']},
+  {name:'工作机 13mini',pairingTypes:['lockdown','rp']}],
+  accounts:[{appleId:'n***@example.com',isPrimary:true},{appleId:'w***@example.com'}],apps:[1,2,3,4],jobs:[{appName:'SideBridge',deviceName:'玉璋 iPad',kind:'refresh',status:'running',startedAt:Math.floor(Date.now()/1000)-120},{appName:'Rex',deviceName:'玉璋 iPad',kind:'refresh',status:'queued',startedAt:Math.floor(Date.now()/1000)-60},{appName:'Loon',deviceName:'工作机 13mini',kind:'refresh',status:'done',startedAt:Math.floor(Date.now()/1000)-3600}]};
+function toast(msg, ring){
+  showToast((ring?'<svg class="ring" viewBox="0 0 24 24"><circle class="track" cx="12" cy="12" r="9"/><circle class="bar" cx="12" cy="12" r="9"/></svg>':'⚠')+'<span>'+esc(msg)+'</span>','error',null,3600);
+}
+function appIdUsageOf(data){
+  const u=data?.appIdUsage||STATUS?.appIdUsage;
+  const apps=(data&&data.apps)||[];
+  // 服务端没快照时曾回 0/0 把兜底盖住：max 为 0 按未知处理，
+  // 用已记录应用数估算（免费上限 10），标 estimated。
+  if(u&&u.max>0)return{used:u.used??apps.length,max:u.max,estimated:!!u.estimated};
+  return{used:apps.length,max:10,estimated:true};
+}
+function renderHome(data){DATA=data;
+  const box=document.getElementById('devices');box.innerHTML='';
+  data.devices.forEach(d=>{
+    const el=document.createElement('div');el.className='glass card fade-in';el.dataset.device=d.name;
+    el.innerHTML=`<div class="badges"><span class="badge">${t('connected')}</span><span class="badge">${t('paired')}</span></div>
+      <div class="dev-name">${esc(d.name)}<small>${esc([d.udidTail?('…'+String(d.udidTail).replace(/^…/,'')):'' ,(d.pairingTypes||[]).join(' + ')].filter(Boolean).join(' · '))}</small></div>
+      <div class="dev-actions"><button class="btn primary" onclick="openDeviceManage('${d.name}')">${t('manage')}</button>
+      <button class="refresh-icon" title="刷新" aria-label="刷新" onclick="refreshDevice(this,'${d.name}')"><svg class="ic" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 3v5h-5"/></svg></button></div>`;
+    box.appendChild(el);
+  });
+  const add=document.createElement('div');add.className='glass card add-card fade-in';
+  add.innerHTML='<div class="add-circle"><svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M12 4v16M4 12h16"/></svg></div><span>'+t('addDev')+'</span>';
+  add.onclick=()=>openWizard();box.appendChild(add);
+  while(box.children.length<4){const s=document.createElement('div');s.className='slot-empty';box.appendChild(s);}
+  const accounts=data.accounts||[];
+  const primary=accounts.find(a=>a.isPrimary)||accounts[0];
+  // 空状态不残留：清数据后无 ID 就显示无，证书/AppID 归零
+  document.getElementById('curId').textContent=t('curId')+(primary?primary.appleId:(LANG==='zh'?'无':'none'));
+  const certUsed=accounts.length?(data.certCount??STATUS?.certCount??'—'):0;
+  const certLimit=data.certLimit??STATUS?.certLimit??'—';
+  document.getElementById('certCount').textContent=(LANG==='zh'?'证书 ':'Certificates ')+certUsed+' / '+certLimit;
+  const appIdU=appIdUsageOf(data);
+  document.getElementById('appidCount').textContent='AppID '+appIdU.used+' / '+appIdU.max+(appIdU.estimated?'（估算）':'');
+  document.getElementById('serverUrl').textContent=session.server||'https://sr.aurorlab.com';
+  renderQueue(data.jobs||[]);
+  const cap=document.getElementById('quotaCapsule'),sw=document.getElementById('switchIdBtn');
+  if(cap&&sw){const multi=(data.accounts||[]).length>=2;sw.style.display=multi?'':'none';cap.classList.toggle('single',!multi);}
+  renderLogCard();
+  const allNotices=[...(data.notices||[]),...(data.mustChangePassword?['管理员密码还是初始密码：请在设置里改管理员密码。']:[])];
+  // 备份提醒每 7 天打开助手弹一次，不每次弹；其余提醒照常。
+  const lastRemind=+(localStorage.getItem('bh-backup-remind-at')||0);
+  const backupDue=Date.now()-lastRemind>=7*86400*1000;
+  const notices=allNotices.filter(n=>!/备份/.test(n)||backupDue);
+  if(notices.some(n=>/备份/.test(n)))localStorage.setItem('bh-backup-remind-at',Date.now());
+  if(notices.length&&!renderHome._notified){renderHome._notified=1;notices.forEach((n,i)=>setTimeout(()=>toast2(n,'info'),600*i+400));}
+  const h=new Date().getHours();
+  document.getElementById('greeting').textContent=(h<12?t('morning'):h<18?t('afternoon'):t('evening'))+(LANG==='zh'?'，':', ')+'Nolan';
+}
+// 首页证书数补拉：overview 只带缓存，打开/刷新后拉 status 查苹果真值更新那一行；
+// 查不到（门户忙/超时）隔几秒重试几次，不横杠到底。
+let _certRetry=0;
+async function refreshCertCount(){
+  if(!invoke||!session.token||session.token==='demo')return;
+  try{
+    const st=await api('GET','/helper/api/status');
+    if(st&&st.certCount!=null){STATUS=st;_certRetry=0;
+      const el=document.getElementById('certCount');
+      if(el)el.textContent=(LANG==='zh'?'证书 ':'Certificates ')+st.certCount+' / '+(st.certLimit??'—');
+      return;}
+  }catch(e){}
+  if(_certRetry<3){_certRetry++;setTimeout(refreshCertCount,4000);}
+}
+const QLABEL={queued:'排队中',running:'进行中',done:'已完成',failed:'失败',cancelled:'已取消'};
+function renderQueue(jobs){
+  const box=document.getElementById('queueList');if(!box)return;
+  const list=[...(jobs||[])].sort((a,b)=>({running:0,queued:1,failed:2,done:3}[a.status]??4)-({running:0,queued:1,failed:2,done:3}[b.status]??4)).slice(0,3);
+  if(!list.length){box.innerHTML='<div class="q-empty">队列空着，没有排队或进行中的签名任务。</div>';return;}
+  box.innerHTML=list.map(j=>{const id=j.id||j.jobId||'';const active=j.status==='queued'||j.status==='running';
+    const btn=id?`<button class="btn btn-sm" onclick="jobAction('${esc(id)}','${active?'cancel':'delete'}')">${active?'取消':'删除'}</button>`:'';
+    return `<div class="q-row"><div class="qm"><b>${esc(j.appName||'应用')}</b><span>${esc(j.deviceName||'')} · ${j.kind==='refresh'?'续签':esc(j.kind||'签名')}</span></div><span class="q-badge q-${esc(j.status)}">${QLABEL[j.status]||esc(j.status)}</span>${btn}</div>`;}).join('');
+}
+async function jobAction(id,action){
+  try{
+    const r=await api('POST','/helper/api/admin/jobs/'+encodeURIComponent(id)+'/'+action,{});
+    toast2(action==='cancel'?(r.cancelRequested?'已请求取消，任务会在检查点停下':'任务已取消'):'任务记录已删除','ok');
+    const data=await invoke('overview',{server:session.server,token:session.token});
+    DATA=data;renderQueue(data.jobs||[]);
+  }catch(e){toast2((action==='cancel'?'取消':'删除')+'失败：'+errText(e),'error');}
+}
+function pickInstallDevice(){
+  const devs=invoke?((DATA&&DATA.devices)||[]):DEMO.devices;
+  if(!devs.length){openModal('安装 IPA');bodyEl().innerHTML='<div class="muted" style="margin-top:0">还没有设备。先点「添加设备」用 USB 接入一台，再装 IPA。</div>';return;}
+  if(devs.length===1)return openInstall(devs[0].name);
+  openModal('安装 IPA · 选设备');
+  bodyEl().innerHTML='<div class="muted" style="margin-top:0">装到哪台设备？</div>'+devs.map(d=>`<button class="opt" onclick="openInstall('${d.name}')">${esc(d.name)}</button>`).join('');
+}
+async function refreshDevice(btn,devName){
+  if(btn.classList.contains('spinning'))return;
+  btn.classList.add('spinning');btn.disabled=true;
+  const card=btn.closest('[data-device]');
+  try{
+    if(invoke&&session.token&&session.token!=='demo'){
+      const fresh=await invoke('overview',{server:session.server,token:session.token});
+      const d=(fresh.devices||[]).find(x=>x.name===devName);
+      if(!d)throw new Error('服务器上没找到这台设备');
+      if(DATA&&DATA.devices){const i=DATA.devices.findIndex(x=>x.name===devName);if(i>=0)DATA.devices[i]={...DATA.devices[i],...d};}
+      if(card){ // 只更新这一张卡，其他设备卡不动
+        const badges=card.querySelector('.badges');
+        if(badges)badges.innerHTML=`<span class="badge">${t('connected')}</span><span class="badge">${t('paired')}</span>`;
+        const nm=card.querySelector('.dev-name');
+        if(nm)nm.innerHTML=`${esc(d.name)}<small>${esc([d.udidTail?('…'+String(d.udidTail).replace(/^…/,'')):'' ,(d.pairingTypes||[]).join(' + ')].filter(Boolean).join(' · '))}</small>`;
+        card.dataset.refreshedAt=Date.now();
+      }
+    }else{await new Promise(r=>setTimeout(r,1000));if(card)card.dataset.refreshedAt=Date.now();}
+    toast2(devName+' 状态已刷新','ok');log('刷新设备 '+devName);
+  }catch(e){toast2('刷新失败：'+errText(e),'error',()=>refreshDevice(btn,devName));}
+  btn.classList.remove('spinning');btn.disabled=false;
+}
+// 顶栏 USB 发现：插线显示当前设备，没插空状态；点已发现设备进向导，点空状态重新扫描
+let USB_DEV=null,USB_SCANNING=false;
+function renderUsb(){
+  const pill=document.getElementById('usbPill'),txt=document.getElementById('usbText');if(!pill)return;
+  pill.classList.toggle('found',!!USB_DEV);pill.classList.toggle('scanning',USB_SCANNING);
+  txt.textContent=(USB_SCANNING&&!USB_DEV)?'正在发现 USB 设备…':USB_DEV?((USB_DEV.name||'USB 设备')+(USB_DEV.iosVersion?' · iOS '+USB_DEV.iosVersion:'')+' · 已连接，点击接入'):'未发现 USB 设备 · 插线自动显示';
+}
+
+// USB 识别到真名就自动回写服务端：已注册设备不用重跑向导，
+// 设备卡从尾号占位名变真名。同一台同一名字只同步一次。
+let NAME_SYNCED={};
+async function syncDeviceName(d){
+  try{
+    if(!d||!d.name||!d.udid||!session.token||session.token==='demo')return;
+    const key=d.udid+'|'+d.name;
+    if(NAME_SYNCED[key])return;
+    if(!DATA||!Array.isArray(DATA.devices)){
+      const fresh=await invoke('overview',{server:session.server,token:session.token});
+      DATA=fresh;
+    }
+    const norm=u=>String(u||'').replace(/-/g,'').toUpperCase();
+    const dev=(DATA.devices||[]).find(x=>norm(x.udid)===norm(d.udid));
+    if(!dev){NAME_SYNCED[key]=1;return;}
+    if(dev.name===d.name){NAME_SYNCED[key]=1;return;}
+    NAME_SYNCED[key]=1;
+    const r=await api('POST','/helper/api/admin/devices/'+encodeURIComponent(dev.id)+'/name',{name:d.name,udid:d.udid});
+    if(r&&r.ok){
+      const fresh=await invoke('overview',{server:session.server,token:session.token});
+      renderHome(fresh);
+      log('设备名已同步为真名：'+d.name);
+    }
+  }catch(e){/* 同步失败不打扰：下次插线/手动扫描再试 */delete NAME_SYNCED[d.udid+'|'+d.name];}
+}
+async function scanUsb(manual){
+  if(USB_SCANNING)return;
+  // 后台轮询（每 8 秒）静默进行：已有设备时不闪「正在发现」，
+  // 只有手动点击/还没发现设备时才显示扫描状态，顶部不再一直刷新。
+  const silent=!manual&&!!USB_DEV;
+  if(!silent){USB_SCANNING=true;renderUsb();}
+  try{
+    if(invoke){const d=await invoke('detect_device');USB_DEV=d;wizUdid=d.udid||wizUdid;syncDeviceName(d);}
+    else if(new URLSearchParams(location.search).get('usb')){await new Promise(r=>setTimeout(r,500));USB_DEV={name:'玉璋 iPad',iosVersion:'27.0',udid:'demo'};}
+    else{await new Promise(r=>setTimeout(r,500));USB_DEV=null;}
+  }catch(e){USB_DEV=null;if(manual)toast2('没发现设备：'+e,'error',()=>scanUsb(true));}
+  USB_SCANNING=false;renderUsb();
+}
+function usbPillClick(){if(USB_DEV)openWizard();else scanUsb(true);}
+// 快轮询在场状态（1.5 秒，只问 usbmuxd 列表）：拔线立刻变未发现，
+// 插线发现新设备才跑一次完整检测拿 iOS 版本；已连接时静默保持，
+// 不闪「正在发现」。
+let USB_PRESENCE_BUSY=false;
+async function pollUsbPresence(){
+  if(USB_PRESENCE_BUSY||!invoke)return;
+  if(document.getElementById('homePage').classList.contains('hidden'))return;
+  USB_PRESENCE_BUSY=true;
+  try{
+    const r=await invoke('usb_presence');
+    if(r&&r.connected){
+      if(!USB_DEV||USB_DEV.udid!==r.udid)scanUsb(false);
+    }else if(USB_DEV){
+      USB_DEV=null;renderUsb();log('USB 设备已断开');
+    }
+  }catch(e){/* usbmuxd 没装/瞬时失败：保持现状，完整检测时再报错 */}
+  USB_PRESENCE_BUSY=false;
+}
+function startUsbPoll(){
+  scanUsb(false);
+  if(!window._usbPoll)window._usbPoll=setInterval(pollUsbPresence,1500);
+}
+async function doLogin(){
+  const btn=document.getElementById('loginBtn');
+  const server=document.getElementById('server').value.trim().replace(/\/$/,'');
+  const password=document.getElementById('password').value;
+  if(!server.startsWith('https://'))return toast('服务器地址必须是 https:// 开头（配对文件是设备凭证，不能明文传）');
+  btn.disabled=true;btn.innerHTML='<span class="spinner"></span>登录中…';
+  try{
+    if(invoke){
+      const r=await invoke('login',{server,password});
+      if(r.mustChangePassword)window._mustChangePw=password;
+      session={server,token:r.token};
+      try{await invoke('session_save',{server,token:r.token,expiresAt:r.expiresAt??r.expires_at??null});}catch(e){}
+      const data=await invoke('overview',{server,token:r.token});
+      renderHome(data);refreshCertCount();
+    }else{ await new Promise(r=>setTimeout(r,900)); session={server,token:'demo'}; renderHome(DEMO); }
+    document.getElementById('loginPage').classList.add('hidden');
+    const home=document.getElementById('homePage');home.classList.remove('hidden');home.classList.add('fade-in');
+    setTimeout(()=>checkUpdate(null,true).catch(()=>{}),2500);
+    if(invoke&&window._mustChangePw){const pw0=window._mustChangePw;window._mustChangePw='';setTimeout(()=>{toast2('管理员密码还是初始密码，先改掉再用','info',null,6000);openChangePassword(false,pw0);},600);}
+    startUsbPoll();log('[连接] 已连接服务器 '+server);
+  }catch(e){ const m=String(e); toast('登录失败：'+m+(/连不上|error sending request|timed out|timeout|connect/i.test(m)?'。请检查网络和代理，或点下面检查更新升到新版再试。':'')); }
+  btn.disabled=false;btn.textContent=t('login');
+}
+
+async function retryLogin(btn){
+  const old=btn.innerHTML;btn.disabled=true;btn.innerHTML='<span class="spinner"></span>重试中';
+  try{
+    if(document.getElementById('password').value){await doLogin();}
+    else{await tryAutoLogin();}
+  }finally{btn.disabled=false;btn.innerHTML=old;}
+}
+async function doRefresh(btn){
+  const old=btn.innerHTML;btn.disabled=true;btn.innerHTML='<span class="spinner"></span>刷新中';
+  try{
+    if(invoke&&session.token){renderHome(await invoke('overview',{server:session.server,token:session.token}));_certRetry=0;refreshCertCount();}
+    else await new Promise(r=>setTimeout(r,900));
+  }catch(e){toast('刷新失败：'+e);}
+  btn.disabled=false;btn.innerHTML=old;
+}
+async function logout(){closeModalAll();
+  try{if(invoke&&session.token)await api('POST','/helper/api/logout',{});}catch(e){}
+  try{if(invoke)await invoke('session_clear');}catch(e){}
+  session={server:session.server,token:''};DATA=null;STATUS=null;
+  document.getElementById('homePage').classList.add('hidden');
+  document.getElementById('loginPage').classList.remove('hidden');
+}
+// ===== 全量弹窗 + 边角状态 =====
+let DATA=null, STATUS=null;
+// 日志持久保存（Nolan 2027-01-02）：退出不清空，重启接着记；最多留 2000 条防占满本机存储
+let LOGS=[];try{const _saved=JSON.parse(localStorage.getItem('bh-logs')||'[]');if(Array.isArray(_saved))LOGS=_saved.filter(x=>typeof x==='string');}catch(e){}
+function saveLogs(){try{localStorage.setItem('bh-logs',JSON.stringify(LOGS));}catch(e){}}
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function logStamp(){const d=new Date(),p=n=>String(n).padStart(2,'0');return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());}
+function log(m){LOGS.push('['+logStamp()+'] '+m);if(LOGS.length>2000)LOGS=LOGS.slice(-2000);saveLogs();renderLogCard();}
+log('[启动] 签名助手 v'+APP_VER);
+function renderLogCard(){
+  const box=document.getElementById('logCardList');if(!box)return;
+  const lines=LOGS.slice(-4);
+  box.innerHTML=lines.length?lines.map(l=>`<div class="logline" title="${esc(l)}">${esc(l)}</div>`).join('')
+    :'<div class="q-empty">还没有日志。</div>';
+}
+function toast2(msg,type='info',retryFn=null,ms=4200){ // 通知里不放任何按钮（Nolan 定），retryFn 参数保留兼容调用方但不渲染
+  showToast('<span>'+(type==='error'?'⚠ ':type==='ok'?'✓ ':'ℹ ')+esc(msg)+'</span>',type,null,ms);
+}
+let _sessionExpiredShown=false;
+async function handleSessionExpired(msg){
+  if(_sessionExpiredShown)return;_sessionExpiredShown=true;
+  try{await invoke('session_clear');}catch(e){}
+  const srv=session.server;session={server:srv,token:''};DATA=null;STATUS=null;
+  closeModalAll();
+  document.getElementById('homePage').classList.add('hidden');
+  document.getElementById('loginPage').classList.remove('hidden');
+  if(srv)document.getElementById('server').value=srv;
+  document.getElementById('password').value='';
+  toast2(msg||'登录已失效，请用新密码重新登录','error',null,7000);
+  setTimeout(()=>{_sessionExpiredShown=false;},3000);
+}
+async function api(method,path,body){
+  if(invoke){
+    try{return await invoke('api',{server:session.server,token:session.token,method,path,body:body??null});}
+    catch(e){
+      const m=errText(e);
+      if(session.token&&/登录已失效|管理员密码已变更|请先登录门户/.test(m))handleSessionExpired(m);
+      throw e;
+    }
+  }
+  // 浏览器演示：走测试服务器真实接口（CORS 不通时回退演示数据由调用方处理）
+  const r=await fetch(session.server+path,{method,headers:{'Content-Type':'application/json','X-Helper-Admin-Token':session.token,'Authorization':'Bearer '+session.token},body:body?JSON.stringify(body):undefined});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j?.error?.message||j?.error||('服务器返回 '+r.status));
+  return j;
+}
+// 导航栈：回上级 = 回到上一个界面（不是固定菜单）。
+// 从某界面点进下一级时把当前界面压栈（保留 DOM 节点，输入值/事件都在）；
+// 取消/关闭/点遮罩都弹栈回上一级，栈空就关弹窗回首页。
+// opts.root：根弹窗（进去自动弹的更新），不压栈、不回上级，关掉直接回首页。
+// opts.fresh：清空栈重新开始；opts.noPush：同级替换（如语言切换重开设置）。
+let modalStack=[];
+function openModal(title,wide,opts){
+  opts=opts||{};
+  const ov=document.getElementById('overlay');
+  if(opts.fresh||opts.root)modalStack=[];
+  else if(ov.classList.contains('show')&&!opts.noPush){
+    modalStack.push({title:document.getElementById('modalTitle').textContent,
+      wide:document.getElementById('modalBox').classList.contains('wide'),
+      nodes:[...bodyEl().childNodes],scroll:bodyEl().scrollTop});
+  }
+  document.getElementById('modalTitle').textContent=title;
+  document.getElementById('modalBox').classList.toggle('wide',!!wide);
+  ov.classList.add('show');bodyEl().scrollTop=0;}
+function goBack(){ // 回上一个界面：原样恢复，不重新加载；栈空关弹窗
+  const prev=modalStack.pop();
+  if(!prev){document.getElementById('overlay').classList.remove('show');return;}
+  document.getElementById('modalTitle').textContent=prev.title;
+  document.getElementById('modalBox').classList.toggle('wide',!!prev.wide);
+  bodyEl().replaceChildren(...prev.nodes);bodyEl().scrollTop=prev.scroll||0;}
+function closeModalAll(){modalStack=[];document.getElementById('overlay').classList.remove('show');}
+function closeModal(){goBack();}
+const bodyEl=()=>document.getElementById('modalBody');
+function showLoading(){bodyEl().innerHTML='<div class="skeleton"></div><div class="skeleton"></div><div class="loadingbox"><span class="spinner" style="display:inline-block;vertical-align:-4px;margin-right:10px"></span>加载中…</div>';}
+function showEmpty(icon,text,btn){bodyEl().innerHTML=`<div class="empty"><div class="big">${icon}</div><div>${esc(text)}</div>${btn||''}</div>`;}
+function showError(msg,retryFn){toast2(msg,'error',null,9000);
+  bodyEl().innerHTML=`<div class="errbox"><div><button class="btn primary" id="errRetry">重试</button> <button class="btn" onclick="goBack()">关闭</button></div></div>`;
+  document.getElementById('errRetry').onclick=retryFn;}
+async function ensureData(force){
+  if(DATA&&!force&&Array.isArray(DATA.apps)&&(!DATA.apps.length||typeof DATA.apps[0]==='object')&&STATUS)return DATA;
+  if(!invoke&&session.token==='demo'){DATA=DEMO_FULL;STATUS=DEMO_STATUS;return DATA;}
+  try{DATA=await api('GET','/helper/api/admin/overview');if(!Array.isArray(DATA.apps)||(DATA.apps.length&&typeof DATA.apps[0]!=='object'))throw new Error('服务器返回的应用列表格式不对');}
+  catch(e){ if(!invoke){DATA=DEMO_FULL;} else throw e; }
+  try{STATUS=await api('GET','/helper/api/status');}catch(e){STATUS=DEMO_STATUS;}
+  return DATA;
+}
+const DEMO_FULL={devices:DEMO.devices.map((d,i)=>({...d,id:'dev-'+(i+1),appCount:2,udidTail:i?'C3D4':'A1B2',ip:i?'192.168.1.51':'192.168.1.50',expiringSoonCount:i?1:0,expiredCount:0,nextExpiresAt:Math.floor(Date.now()/1000)+(i?2:6)*86400,lastSeen:Math.floor(Date.now()/1000)-300,freeSlotsUsed:i?1:2})),
+ accounts:DEMO.accounts.map((a,i)=>({...a,id:'acc-'+(i+1),teamName:'Personal Team',appCount:i?0:4})),
+ apps:[{id:'app-1',deviceName:'玉璋 iPad',displayName:'SideBridge',bundleId:'com.example.sidebridge',version:'0.6.0',hasIpa:true,remainingSecs:518400,expiryStatus:'ok',refreshEnabled:true,lastRefreshed:Math.floor(Date.now()/1000)-86400},
+ {id:'app-2',deviceName:'玉璋 iPad',displayName:'Rex',bundleId:'com.example.rex',version:'1.3.1',hasIpa:true,remainingSecs:432000,expiryStatus:'ok',refreshEnabled:true,lastRefreshed:Math.floor(Date.now()/1000)-172800},
+ {id:'app-3',deviceName:'工作机 13mini',displayName:'SideBridge',version:'0.6.0',remainingSecs:518400,expiryStatus:'ok',refreshEnabled:true},
+ {id:'app-4',deviceName:'工作机 13mini',displayName:'Loon',version:'3.5.5',remainingSecs:172800,expiryStatus:'expiring_soon',refreshEnabled:false}],
+ jobs:[{appName:'SideBridge',deviceName:'玉璋 iPad',kind:'refresh',status:'done',startedAt:1798588709}],notices:['测试数据：所有菜单示例，看完删测试服务器。']};
+const DEMO_STATUS={certCount:1,certLimit:3,certificates:[{appleId:'n***@example.com',teamName:'Personal Team',serial:'…A1B2',expiresAt:Math.floor(Date.now()/1000)+300*86400,isPrimary:true}],appIdUsage:{used:4,max:10},serverVersion:'SignBridge 测试版',version:'test'};
+const fmtRemain=s=>s==null?'未知':s<0?'已过期':Math.floor(s/86400)+' 天 '+(Math.floor(s%86400/3600))+' 小时';
+const fmtTime=t=>t?new Date(t*1000).toLocaleString('zh-CN',{hour12:false}):'—';
+async function iconHtml(app){
+  if(invoke){try{const d=await invoke('app_icon',{server:session.server,token:session.token,id:app.id});
+    if(d)return `<img class="app-icon" src="${d}">`;}catch(e){}}
+  else if(session.server&&session.token!=='demo'){return `<img class="app-icon" src="${session.server}/helper/api/admin/apps/${app.id}/icon" onerror="this.outerHTML='<div class=icon-fallback>无图标</div>'">`;}
+  return '<div class="icon-fallback">无图标</div>';
+}
+// 已装应用已并入设备管理页；openApps 保留为直达管理页应用区的入口
+function openApps(devName,state){return openDeviceManage(devName,{focusApps:true,state});}
+async function appRowsHtml(apps,devName){
+  let html='';
+  for(const a of apps){html+=`<div class="row">${await iconHtml(a)}<div class="row-main"><b>${esc(a.displayName)} <small style="color:var(--faint)">v${esc(a.version||'')}</small></b>
+    <span class="app-meta">${esc(a.bundleId||'')}</span>
+    <span class="app-meta">剩余 ${fmtRemain(a.remainingSecs)}${a.expiryStatus==='expiring_soon'?' · ⚠ 即将过期':a.expiryStatus==='expired'?' · 已过期':''}${a.lastRefreshed?' · 上次续签 '+fmtTime(a.lastRefreshed):''}${a.installedAt?' · 安装 '+fmtTime(a.installedAt):''}</span></div>
+    ${a.hasIpa===false?'<span class="muted">无 IPA</span>':`<button class="btn primary" onclick="renewApp(this,'${a.id}','${esc(a.displayName)}')">续签</button>`}
+    <button class="switch ${a.refreshEnabled?'on':''}" role="switch" aria-checked="${!!a.refreshEnabled}" title="自动续签" aria-label="自动续签" onclick="toggleRefresh(this,'${a.id}','${esc(devName)}')"></button>
+    <button class="btn" onclick="delApp('${a.id}','${esc(devName)}')">删除</button></div>`;}
+  return html;
+}
+const RING='<svg class="ring" viewBox="0 0 24 24"><circle class="track" cx="12" cy="12" r="9"/><circle class="bar" cx="12" cy="12" r="9"/></svg>';
+// 续签是服务器异步任务：提交后轮询队列，收到成功才提示成功（不提前报喜）
+async function waitRenewSuccess(apps,btn,label){
+  const since=Math.floor(Date.now()/1000)-120;
+  const names=new Set(apps.map(a=>a.displayName));
+  if(session.token==='demo'){await new Promise(r=>setTimeout(r,1600));return{done:apps.length,failed:0};}
+  const deadline=Date.now()+10*60*1000;
+  while(Date.now()<deadline){
+    await new Promise(r=>setTimeout(r,3000));
+    let data;try{data=await api('GET','/helper/api/admin/overview');}catch(e){continue;}
+    DATA=data;renderQueue(data.jobs||[]);
+    const jobs=(data.jobs||[]).filter(j=>j.kind==='refresh'&&names.has(j.appName)&&(j.startedAt==null||j.startedAt>=since));
+    const doneApps=new Set(jobs.filter(j=>j.status==='done').map(j=>j.appName));
+    const failedApps=new Set(jobs.filter(j=>j.status==='failed').map(j=>j.appName));
+    const settled=new Set([...doneApps,...failedApps]);
+    if(btn)btn.innerHTML=RING+label+' '+settled.size+'/'+apps.length;
+    if(settled.size>=apps.length)return{done:doneApps.size,failed:failedApps.size};
+  }
+  return{done:0,failed:0,timeout:true};
+}
+async function renewAppsAndReport(btn,apps,label,retryFn){
+  if(!apps||!apps.length){toast2('还没有应用，先添加设备并安装应用','info');return;}
+  const old=btn.innerHTML;btn.disabled=true;btn.innerHTML=RING+label+'中…';
+  try{
+    let queued=0;const queuedApps=[];
+    for(const a of apps){
+      if(session.token==='demo'){queued++;queuedApps.push(a);continue;}
+      try{await api('POST',`/helper/api/admin/apps/${a.id}/refresh`,{});queued++;queuedApps.push(a);}catch(e){}
+    }
+    if(!queued)throw new Error('没有应用成功提交续签');
+    btn.innerHTML=RING+label+'中 0/'+queued;
+    const r=await waitRenewSuccess(queuedApps,btn,label+'中');
+    if(r.timeout)toast2(label+'还在服务器排队，稍后看签名队列','info',null,8000);
+    else if(r.failed&&!r.done)toast2(label+'失败 '+r.failed+' 个，看签名队列','error',retryFn,8000);
+    else if(r.failed)toast2('成功续签 '+r.done+' 个，失败 '+r.failed+' 个','error',null,8000);
+    else toast2('成功续签 '+r.done+' 个应用','ok');
+    log(label+' 成功 '+(r.done||0)+' 失败 '+(r.failed||0));
+    DATA=null;
+  }catch(e){toast2(label+'失败：'+errText(e),'error',retryFn);}
+  btn.disabled=false;btn.innerHTML=old;
+}
+async function renewApp(btn,id,name){
+  const a=((DATA&&DATA.apps)||[]).find(x=>x.id===id)||{id,displayName:name};
+  return renewAppsAndReport(btn,[a],'续签 '+name,()=>renewApp(btn,id,name));
+}
+async function renewAll(btn){
+  const data=await ensureData();
+  return renewAppsAndReport(btn,(data.apps||[]).filter(a=>a.hasIpa!==false),'续签全部',()=>renewAll(btn));
+}
+async function toggleRefresh(btn,id,devName){
+  const en=!btn.classList.contains('on');
+  btn.disabled=true;btn.classList.add('busy');
+  try{
+    if(!(session.token==='demo'))await api('POST',`/helper/api/admin/apps/${id}/refresh-enabled`,{enabled:en});
+    else await new Promise(r=>setTimeout(r,500));
+    btn.classList.toggle('on',en);btn.setAttribute('aria-checked',String(en));
+    const a=((DATA&&DATA.apps)||[]).find(x=>x.id===id);if(a)a.refreshEnabled=en;
+    toast2(en?'已开自动续签':'已关自动续签','ok');log((en?'开':'关')+'自动续签 '+id);
+  }catch(e){toast2('设置失败：'+e.message,'error',()=>toggleRefresh(btn,id,devName));}
+  btn.disabled=false;btn.classList.remove('busy');
+}
+function delApp(id,devName){destructiveBox('删除应用','会先从设备卸载再删服务器记录；应用数据随卸载丢失。',`/helper/api/admin/apps/${id}/delete`,devName?()=>openDeviceManage(devName,{focusApps:true,fresh:true}):null);}
+function confirmBox(title,text,fn){
+  openModal(title);bodyEl().innerHTML=`<div class="muted" style="font-size:16px">${esc(text)}</div>
+  <div style="display:flex;gap:12px;margin-top:10px"><button class="btn" style="flex:1;padding:14px" onclick="goBack()">取消</button>
+  <button class="btn primary" style="flex:1;padding:14px" id="cfYes">确定</button></div>`;
+  document.getElementById('cfYes').onclick=()=>{closeModalAll();fn();};
+}
+
+// 破坏性操作密码复核（旧版同口径：令牌+管理员密码）
+function destructiveBox(title,text,path,after,extra){
+  openModal(title);bodyEl().innerHTML=`<div class="muted" style="font-size:15.5px">${esc(text)}</div>
+  <div class="field"><label>管理员密码复核</label><input id="dPw" type="password" placeholder="输入管理员密码"></div>
+  <div style="display:flex;gap:12px"><button class="btn" style="flex:1;padding:14px" onclick="goBack()">取消</button>
+  <button class="btn primary" style="flex:1;padding:14px" id="dYes">确认</button></div>`;
+  document.getElementById('dYes').onclick=async()=>{
+    const pw=document.getElementById('dPw').value;if(!pw)return toast2('请输入管理员密码','error');
+    const b=document.getElementById('dYes');b.disabled=true;b.innerHTML='<span class="spinner"></span>处理中…';
+    try{const r=await api('POST',path,{adminPassword:pw,...(extra||{})});toast2('已完成','ok');DATA=null;if(after)after(r);else goBack();doRefresh(document.getElementById('refreshBtn'));}
+    catch(e){toast2('失败：'+e.message,'error');b.disabled=false;b.textContent='确认';}};
+}
+// 设备管理：设备信息/IP/令牌 + 已装应用（续签/自动续签/删除）同页
+async function openDeviceManage(devName,opts){
+  opts=opts||{};
+  openModal(devName+' · 设备管理',true,{fresh:!!opts.fresh});showLoading();
+  try{const data=await ensureData();const d=(data.devices||[]).find(x=>x.name===devName)||{};
+    let apps=(data.apps||[]).filter(a=>a.deviceName===devName);
+    if(opts.state==='empty')apps=[]; if(opts.state==='error')throw new Error('连不上服务器：请求超时');
+    const appsHtml=apps.length?await appRowsHtml(apps,devName)
+      :'<div class="empty" style="padding:26px"><div class="big">📭</div><div>这台设备还没有已装应用</div><div class="muted">回首页「安装 IPA」卡片安装。</div></div>';
+    const _normU=u=>String(u||'').replace(/-/g,'').toUpperCase();
+    const usbHere=!!(USB_DEV&&((_normU(USB_DEV.udid)&&_normU(USB_DEV.udid)===_normU(d.udid))||USB_DEV.name===devName));
+    const seenAge=d.lastSeen?Math.max(0,Math.floor(Date.now()/1000)-d.lastSeen):null;
+    const connLabel=usbHere?'已连接（USB）':seenAge==null?'未知':seenAge<600?'在线':seenAge<3600?Math.max(1,Math.floor(seenAge/60))+' 分钟前在线':seenAge<86400?Math.floor(seenAge/3600)+' 小时前在线':Math.floor(seenAge/86400)+' 天前在线';
+    const nextExp=d.nextExpiresAt||apps.map(a=>a.expiresAt).filter(x=>x&&x>Date.now()/1000).sort((a,b)=>a-b)[0];
+    const freeUsed=d.freeSlotsUsed??(usbHere?USB_DEV.freeSlotsUsed:null);
+    const infoRows=[
+      ['设备名',devName],['连接状态',connLabel],['IP',d.mdnsIp||d.ip||(usbHere?'USB 直连（无局域网 IP）':'—')],
+      ['UDID',d.udid||(d.udidTail?'…'+d.udidTail+'（接口只给尾号）':'—')],
+      ['端口',d.port??'接口未提供'],['设备发现',d.discovery||'接口未提供'],
+      ['配对类型',(d.pairingTypes||[]).join(' + ')||'—'],
+      ['应用数',String(apps.length)],
+      ['即将过期',String(d.expiringSoonCount??0)],['已过期',String(d.expiredCount??0)],
+      ['下次到期',nextExp?fmtTime(nextExp):'—'],
+      ['最后在线',usbHere?'现在（USB 已连接）':d.lastSeen?fmtTime(d.lastSeen):'—'],
+      ['已用免费名额',freeUsed!=null?String(freeUsed):'—'],
+    ];
+    bodyEl().innerHTML=`
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px">
+      ${infoRows.map(([k,v])=>`<div class="row" style="margin:0"><div class="row-main"><span>${k}</span><b style="word-break:break-all">${esc(v)}</b></div></div>`).join('')}
+    </div>
+    <div class="field"><label>设备 IP（自动识别，不用填）</label><div class="muted" style="padding:6px 2px">${d.mdnsIp||d.ip?esc(d.mdnsIp||d.ip):usbHere?'USB 已连接，同步直接走 USB，不用填 IP':'还没识别到；插 USB 点「从设备同步」直接走 USB，不用填 IP'}</div></div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap">
+      <button class="btn primary" style="flex:1;padding:14px" onclick="renewDevice(this,'${d.id||''}')">续签整台设备</button></div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap">
+      <button class="btn" style="flex:1;padding:14px" onclick="destructiveBox('撤销设备令牌','撤销后这台手机旧令牌立即失效，不能再自动续签，需重新接入生成新令牌。','/helper/api/admin/devices/${d.id||''}/revoke-token',()=>openDeviceManage('${esc(devName)}',{fresh:true}))">撤销设备令牌</button>
+      <button class="btn" style="flex:1;padding:14px" onclick="destructiveBox('删除设备','删除后服务器移除这台设备记录，关联应用不能再续签。','/helper/api/admin/devices/${d.id||''}/delete',()=>closeModalAll())">删除设备</button></div>
+    <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:12px">
+      <button class="btn" style="flex:1;padding:14px" onclick="openExport('${d.id||''}')">导出配对文件</button>
+      <button class="btn" style="flex:1;padding:14px" onclick="openReimport('${d.id||''}')">重新导入配对</button>
+      <button class="btn" style="flex:1;padding:14px" onclick="syncDevice(this,'${d.id||''}','${esc(d.udid||d.udidTail||'')}')">从设备同步</button></div>
+    <div id="devApps" style="margin-top:22px">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px"><b style="font-size:17px">已装应用</b><span class="muted">${apps.length} 个</span><span style="flex:1"></span>
+      ${apps.length?`<button class="btn primary" onclick="renewDeviceApps(this,'${esc(devName)}')">一键续签本机</button>`:''}</div>
+      ${appsHtml}
+    </div>`;
+    if(opts.focusApps){const el=document.getElementById('devApps');if(el)el.scrollIntoView({behavior:'smooth',block:'start'});}
+  }catch(e){showError('加载设备失败：'+e.message,()=>openDeviceManage(devName,opts));}
+}
+async function renewDeviceApps(btn,devName){
+  const data=await ensureData();
+  return renewAppsAndReport(btn,(data.apps||[]).filter(x=>x.deviceName===devName&&x.hasIpa!==false),
+    '续签本机',()=>renewDeviceApps(btn,devName));
+}
+async function saveDevIp(btn,id){
+  const ip=document.getElementById('devIp').value.trim();if(!ip)return toast2('设备 IP 不能为空','error');
+  btn.disabled=true;btn.innerHTML='<span class="spinner"></span>保存中';
+  try{await api('POST',`/helper/api/admin/devices/${id}/ip`,{ip});toast2('已保存设备 IP','ok');DATA=null;}
+  catch(e){toast2('保存失败：'+e.message,'error',()=>saveDevIp(btn,id));}
+  btn.disabled=false;btn.textContent='保存 IP';
+}
+async function renewDevice(btn,id){
+  const d=devById(id);
+  const apps=((DATA&&DATA.apps)||[]).filter(x=>x.deviceName===d.name&&x.hasIpa!==false);
+  btn.disabled=true;btn.innerHTML='<span class="spinner"></span>入队中';
+  try{const r=await api('POST',`/helper/api/admin/devices/${id}/refresh`,{});
+    if(!(r.queued>0)){toast2('没有应用入队续签，跳过 '+(r.skipped??0)+' 个','info');}
+    else{btn.innerHTML=RING+'续签中 0/'+r.queued;
+      const w=await waitRenewSuccess(apps.slice(0,r.queued),btn,'续签中');
+      if(w.timeout)toast2('续签还在服务器排队，稍后看签名队列','info',null,8000);
+      else if(w.failed&&!w.done)toast2('续签失败 '+w.failed+' 个，看签名队列','error',null,8000);
+      else if(w.failed)toast2('成功续签 '+w.done+' 个，失败 '+w.failed+' 个','error',null,8000);
+      else toast2('成功续签 '+w.done+' 个应用','ok');}
+    DATA=null;}
+  catch(e){toast2('续签失败：'+e.message,'error',()=>renewDevice(btn,id));}
+  btn.disabled=false;btn.textContent='续签整台设备';
+}
+// 真备份导出成功后自动记时间并同步服务器（30 天提醒）。
+// 记时间失败不影响备份文件本身，如实提示但不报导出失败。
+async function ackBackup(){
+  localStorage.setItem('bh-last-backup',Date.now());
+  const line=document.getElementById('lastBackupLine');
+  if(line)line.textContent='上次备份：'+new Date().toLocaleString('zh-CN',{hour12:false})+'（30 天后提醒）';
+  try{await api('POST','/helper/api/backup/ack',{lastBackupAt:Math.floor(Date.now()/1000)});}
+  catch(e){toast2('备份文件已保存，但备份时间同步服务器失败：'+e.message,'error',null,8000);}
+}
+let backupExportDir='';
+function openBackupExport(){
+  backupExportDir='';
+  openModal('导出备份');
+  bodyEl().innerHTML=`<div class="muted" style="margin-top:0">导出服务器真备份文件（.sbbk）：含登录态、配对文件和设备记录，令牌不导出。文件用导出密码加密，<b>导出密码记不住，备份就打不开</b>，请单独存好。</div>
+  <div class="field"><label>管理员密码复核</label><input id="bkExpAdminPw" type="password" placeholder="输入管理员密码"></div>
+  <div class="field"><label>导出密码（至少 12 位）</label><input id="bkExpPw" type="password" placeholder="给备份文件设密码"></div>
+  <div class="field"><label>确认导出密码</label><input id="bkExpPw2" type="password" placeholder="再输一次导出密码"></div>
+  <div class="field"><label>保存目录（不选就存到下载目录）</label>
+  <button class="btn" style="width:100%;padding:13px" id="bkExpPick">选择保存目录…</button>
+  <div class="muted" id="bkExpDirName" style="margin-top:6px">默认：下载目录</div></div>
+  <div style="display:flex;gap:12px;margin-top:6px">
+    <button class="btn" style="flex:1;padding:14px" onclick="goBack()">取消</button>
+    <button class="btn primary" style="flex:1;padding:14px" onclick="doBackupExport(this)">导出备份</button></div>`;
+  document.getElementById('bkExpPick').onclick=async()=>{
+    try{
+      const dir=await invokeCmd('pick_folder',{title:'选择备份保存目录'});
+      if(!dir)return;
+      backupExportDir=dir;
+      document.getElementById('bkExpDirName').textContent='保存到：'+dir;
+    }catch(e){toast2('选目录失败：'+errText(e),'error');}
+  };
+}
+async function doBackupExport(btn){
+  const adminPassword=document.getElementById('bkExpAdminPw').value;
+  const exportPassword=document.getElementById('bkExpPw').value;
+  const exportPassword2=document.getElementById('bkExpPw2').value;
+  if(!adminPassword)return toast2('请输入管理员密码','error');
+  if(exportPassword.length<12)return toast2('导出密码至少 12 位','error');
+  if(exportPassword!==exportPassword2)return toast2('两次导出密码不一致','error');
+  const saveDir=backupExportDir||null;
+  btn.disabled=true;btn.innerHTML='<span class="spinner"></span>导出中…';
+  try{
+    const r=await invokeCmd('export_backup',{server:session.server,token:session.token,
+      adminPassword,exportPassword,saveDir});
+    toast2((r&&r.message)||'备份已导出','ok',null,12000);
+    log('导出备份 '+(r&&r.fileName||''));
+    await ackBackup();
+    goBack();
+  }catch(e){toast2('导出失败：'+errText(e),'error',()=>doBackupExport(btn));
+    btn.disabled=false;btn.textContent='导出备份';}
+}
+let backupImportPath='';
+function openBackupImport(){
+  backupImportPath='';
+  openModal('导入备份');
+  bodyEl().innerHTML=`<div class="muted" style="margin-top:0"><b>导入会覆盖服务器当前数据</b>，重启容器后生效；导入前服务器会自动备份当前数据。令牌不随备份迁移，重启后要重新登录助手、重新生成设备令牌。</div>
+  <div class="field"><label>管理员密码复核</label><input id="bkImpAdminPw" type="password" placeholder="输入管理员密码"></div>
+  <div class="field"><label>备份文件（.sbbk）</label>
+  <button class="btn" style="width:100%;padding:13px" id="bkImpPick">选择备份文件…</button>
+  <div class="muted" id="bkImpName" style="margin-top:6px">还没选</div></div>
+  <div class="field"><label>导出密码</label><input id="bkImpPw" type="password" placeholder="输入导出这份备份时设的密码"></div>
+  <div style="display:flex;gap:12px;margin-top:6px">
+    <button class="btn" style="flex:1;padding:14px" onclick="goBack()">取消</button>
+    <button class="btn primary" style="flex:1;padding:14px" onclick="confirmBackupImport(this)">导入备份</button></div>`;
+  document.getElementById('bkImpPick').onclick=async()=>{
+    try{
+      const path=await invokeCmd('pick_pairing_file',{title:'选择备份文件',extensions:['sbbk']});
+      if(!path)return;
+      backupImportPath=path;
+      document.getElementById('bkImpName').textContent=path;
+    }catch(e){toast2('选文件失败：'+errText(e),'error');}
+  };
+}
+function confirmBackupImport(btn){
+  const adminPassword=document.getElementById('bkImpAdminPw').value;
+  const exportPassword=document.getElementById('bkImpPw').value;
+  const filePath=backupImportPath;
+  if(!adminPassword)return toast2('请输入管理员密码','error');
+  if(!filePath)return toast2('先选择备份文件','error');
+  if(!exportPassword)return toast2('请输入导出密码','error');
+  const fileName=filePath.split(/[\\/]/).pop();
+  confirmBox('确认导入备份','确定导入「'+fileName+'」？导入会覆盖服务器当前数据，重启容器后生效；导入前服务器会自动备份当前数据。',
+    ()=>doBackupImport(adminPassword,exportPassword,filePath));
+}
+async function doBackupImport(adminPassword,exportPassword,filePath){
+  toast2('正在上传并校验备份…','info',null,60000);
+  try{
+    const r=await invokeCmd('import_backup',{server:session.server,token:session.token,
+      adminPassword,exportPassword,filePath});
+    toast2((r&&r.message)||'备份已暂存：重启容器后生效，导入前会自动备份当前数据。','ok',null,15000);
+    log('导入备份已暂存，待重启生效');
+    DATA=null;
+  }catch(e){toast2('导入失败：'+errText(e),'error',null,12000);}
+}
+async function copyDiagnostics(){
+  const lines=['SideBridge 小助手诊断（已脱敏）','小助手版本：'+APP_VER,'服务器：'+session.server,
+   '传输模式：'+(localStorage.getItem('bh-transport')||'auto'),
+   '设备：'+((DATA?.devices||[]).map(d=>d.name+' '+(d.pairingTypes||[]).join('+')).join('；')||'—'),
+   '证书：'+(STATUS?.certCount??'?')+' / '+(STATUS?.certLimit??'?'),'日志：',...LOGS];
+  try{await navigator.clipboard.writeText(lines.join('\n'));toast2('诊断信息已复制（已脱敏）','ok');}catch(e){toast2('复制失败：'+errText(e),'error');}
+}
+// 安装 IPA：选文件看大小，填完整路径后调后端 install_ipa；后端报错如实 toast
+let installDev={name:'',id:'',udid:''};let installIpaPath='';let installMode='file';
+const INST={listening:false,stages:{download:{pct:null,msg:'等待'},signing:{pct:null,msg:'等待'},install:{pct:null,msg:'等待'}}};
+function instReset(withDownload){
+  INST.stages={download:{pct:withDownload?0:null,msg:withDownload?'等待下载':'不需下载'},
+    signing:{pct:null,msg:'等待'},install:{pct:null,msg:'等待'}};
+  instRender();
+}
+function instTotal(){
+  // 总进度按阶段权重算，只用真实阶段百分比；阶段进行中但无
+  // 百分比时总进度停在该阶段起点，不假跳。
+  const w={download:30,signing:40,install:30};let total=0;
+  for(const k of['download','signing','install']){
+    const pct=INST.stages[k].pct;
+    if(pct==null)break;
+    total+=w[k]*Math.min(100,Math.max(0,pct))/100;
+    if(pct<100)break;
+  }
+  return Math.round(total);
+}
+function instRender(){
+  const box=document.getElementById('instProg');if(!box)return;
+  const labels={download:'下载 SideBridge 包',signing:'服务器签名',install:'USB 安装'};
+  box.innerHTML=Object.keys(labels).map(k=>{
+    const st=INST.stages[k];
+    const bar=st.pct==null
+      ?(st.msg&&st.msg!=='等待'&&st.msg!=='不需下载'?'<div class="inst-indet"></div>':'<div style="width:0%"></div>')
+      :`<div class="wiz-bar" style="width:${st.pct}%"></div>`;
+    return `<div class="inst-stage"><div class="inst-stage-head"><span>${labels[k]}</span><span style="flex:1"></span><b>${st.pct==null?'':Math.round(st.pct)+'%'}</b></div>
+      <div class="wiz-line" style="margin-top:5px">${bar}</div>
+      <div class="muted" style="margin-top:4px;font-size:13px">${esc(st.msg||'')}</div></div>`;
+  }).join('')+`<div class="inst-stage"><div class="inst-stage-head"><b>总进度</b><span style="flex:1"></span><b>${instTotal()}%</b></div>
+    <div class="wiz-line" style="margin-top:5px"><div class="wiz-bar" style="width:${instTotal()}%"></div></div></div>`;
+}
+async function ensureInstListener(){
+  if(INST.listening)return;
+  const listen=window.__TAURI__?.event?.listen;if(!listen)return;
+  try{await listen('install-progress',e=>{
+    const d=e.payload||{};const st=INST.stages[d.stage];if(!st)return;
+    // 后一阶段已开始，前一阶段必然完成：回填 100，别停在 0%
+    // 把总进度卡死（服务器下载进度可能只报过 0 就转签名）。
+    const order=['download','signing','install'];
+    for(const k of order.slice(0,order.indexOf(d.stage))){
+      if(INST.stages[k].pct!=null&&INST.stages[k].pct<100){
+        INST.stages[k]={pct:100,msg:k==='download'?'下载完成':'签名完成'};
+      }
+    }
+    if(d.stagePct!=null)st.pct=Math.max(st.pct||0,d.stagePct);
+    if(d.msg)st.msg=d.msg;
+    instRender();
+  });INST.listening=true;}catch(e){log('安装进度监听失败：'+errText(e));}
+}
+function openInstall(devName,state){
+  const d=((DATA&&DATA.devices)||[]).find(x=>x.name===devName)||{};
+  installDev={name:devName,id:d.id||'',udid:d.udid||''};installIpaPath='';installMode='file';
+  ensureInstListener();
+  openModal('安装 IPA · '+devName);
+  if(state==='error')return showError('读取 IPA 失败：文件损坏或不是 IPA',()=>openInstall(devName));
+  bodyEl().innerHTML=`<button class="opt" id="sbShortcut">⚡ SideBridge 快捷安装（自动下载最新 SB 包，签名后 USB 安装）</button>
+  <div class="drop" id="ipaDrop">📦<div style="margin-top:10px">点击选择 IPA 文件</div><div class="muted">图标会自动从 IPA 里提取</div></div>
+  <div id="ipaInfo"></div>
+  <div class="inst-prog" id="instProg" style="display:none"></div>
+  <label class="check-row"><input type="checkbox" id="ipaStore" checked>存到服务器供自动续签（不勾选则一次性安装）</label>
+  <button class="btn primary" style="padding:14px" id="ipaGo" onclick="doInstallIpa(this)">安装到 ${esc(devName)}</button>
+  <div class="login-note">后端把 IPA 上传服务器签名安装（默认主 ID），提交后回任务号，进度看主页/日志；失败会原样显示报错。</div>`;
+  document.getElementById('sbShortcut').onclick=()=>{
+    installMode='sidebridge';installIpaPath='';
+    document.getElementById('ipaInfo').innerHTML='<div class="row"><img class="app-icon" src="sidebridge-icon.png" alt="SideBridge 图标"><div class="row-main"><b>SideBridge（最新包）</b><span>自动下载 → 签名 → USB 安装到 '+esc(devName)+'</span></div></div>';
+  };
+  const drop=document.getElementById('ipaDrop');
+  drop.onclick=async()=>{
+    try{
+      const p=await invokeCmd('pick_pairing_file',{title:'选择 IPA 文件',extensions:['ipa']});
+      if(!p)return;
+      installIpaPath=p;installMode='file';
+      const name=p.split(/[\\/]/).pop();
+      document.getElementById('ipaInfo').innerHTML=`<div class="row"><div class="icon-fallback">IPA</div><div class="row-main"><b>${esc(name)}</b><span>目标 ${esc(devName)}</span></div></div>`;
+      log('选择 IPA '+name);
+    }catch(e){toast2('选文件失败：'+errText(e),'error');}
+  };
+}
+async function waitInstallJob(r){
+  const jobId=r&&(r.jobId||r.id),name=r&&r.displayName;
+  const deadline=Date.now()+15*60*1000;
+  while(Date.now()<deadline){
+    await new Promise(res=>setTimeout(res,3000));
+    let data;try{data=await api('GET','/helper/api/admin/overview');}catch(e){continue;}
+    DATA=data;renderQueue(data.jobs||[]);
+    const j=(data.jobs||[]).find(x=>(jobId&&(x.id===jobId||x.jobId===jobId))||(!jobId&&name&&x.appName===name&&x.kind!=='refresh'));
+    if(j&&(j.status==='done'||j.status==='failed'))return j.status;
+    if(!j&&jobId)continue;
+  }
+  return 'timeout';
+}
+async function doInstallIpa(btn){
+  const sb=installMode==='sidebridge';
+  if(!sb&&!installIpaPath)return toast2('先选择 IPA 文件，或点 SideBridge 快捷安装','error');
+  if(!sb&&!/\.ipa$/i.test(installIpaPath))return toast2('选择的文件不是 .ipa','error');
+  if(!installDev.udid)return toast2('这台设备没有 UDID 记录，没法 USB 安装，先刷新主页','error');
+  try{await invokeCmd('usb_device_present',{udid:installDev.udid});}
+  catch(e){return toast2(errText(e),'error');}
+  btn.disabled=true;btn.innerHTML='<span class="spinner"></span>安装中…';
+  const prog=document.getElementById('instProg');
+  if(prog)prog.style.display='';
+  instReset(sb);
+  if(!sb){INST.stages.download={pct:100,msg:'本地文件，不需下载'};instRender();}
+  try{
+    const store=document.getElementById('ipaStore')?.checked??true;
+    const r=sb
+      ?await invokeCmd('install_sidebridge',{server:session.server,token:session.token,
+          deviceId:installDev.id,udid:installDev.udid})
+      :await invokeCmd('install_ipa',{server:session.server,token:session.token,
+          deviceId:installDev.id,udid:installDev.udid,ipaPath:installIpaPath,store});
+    INST.stages.download={pct:100,msg:sb?'下载完成':'本地文件，不需下载'};
+    INST.stages.signing={pct:100,msg:'签名完成'};
+    INST.stages.install={pct:100,msg:'USB 安装完成'};
+    instRender();
+    toast2((r&&r.message)||('已安装到 '+installDev.name),'ok',null,8000);
+    log('安装 '+(sb?'SideBridge 最新包':installIpaPath)+' 到 '+installDev.name);
+    DATA=null;STATUS=null;
+    btn.disabled=false;btn.textContent='安装完成，关闭';
+    btn.onclick=()=>{closeModalAll();doRefresh(document.getElementById('refreshBtn'));};
+    return;
+  }catch(e){toast2('安装失败：'+errText(e),'error',()=>doInstallIpa(btn));}
+  btn.disabled=false;btn.textContent='安装到 '+installDev.name;
+}
+// 导出 / 重新导入 / 同步配对（后端命令，报错如实显示）
+function devById(id){return ((DATA&&DATA.devices)||[]).find(x=>x.id===id)||{id};}
+let exportDev={id:'',name:''};let exportDir='';
+function openExport(id){
+  const d=devById(id);exportDev={id,name:d.name||''};exportDir='';
+  openModal('导出配对文件'+(d.name?' · '+d.name:''));
+  bodyEl().innerHTML=`<div class="muted" style="margin-top:0">配对文件含设备私钥，导出要管理员密码复核；两份（lockdown + RPPairing）会存到保存目录，别发给别人。</div>
+  <div class="field"><label>管理员密码复核</label><input id="expPw" type="password" placeholder="输入管理员密码"></div>
+  <div class="field"><label>保存目录（不选就存到下载目录）</label>
+  <button class="btn" style="width:100%;padding:13px" id="expPick">选择保存目录…</button>
+  <div class="muted" id="expDirName" style="margin-top:6px">默认：下载目录</div></div>
+  <div style="display:flex;gap:12px;margin-top:6px">
+    <button class="btn" style="flex:1;padding:14px" onclick="goBack()">取消</button>
+    <button class="btn primary" style="flex:1;padding:14px" onclick="doExport(this)">导出</button></div>`;
+  document.getElementById('expPick').onclick=async()=>{
+    try{
+      const dir=await invokeCmd('pick_folder',{title:'选择配对文件保存目录'});
+      if(!dir)return;
+      exportDir=dir;
+      document.getElementById('expDirName').textContent='保存到：'+dir;
+    }catch(e){toast2('选目录失败：'+errText(e),'error');}
+  };
+}
+async function doExport(btn){
+  const pw=document.getElementById('expPw').value;
+  if(!pw)return toast2('请输入管理员密码','error');
+  const saveDir=exportDir||null;
+  btn.disabled=true;btn.innerHTML='<span class="spinner"></span>导出中…';
+  try{
+    const r=await invokeCmd('export_pairing',{server:session.server,token:session.token,
+      deviceId:exportDev.id,adminPassword:pw,saveDir});
+    const names=(r&&r.files||[]).map(f=>f.fileName).filter(Boolean).join('、');
+    toast2(((r&&r.message)||'配对文件已导出')+(names?'（'+names+'）':''),'ok',null,10000);
+    log('导出配对 '+(exportDev.name||exportDev.id));
+    goBack();
+  }catch(e){toast2('导出失败：'+errText(e),'error',()=>doExport(btn));
+    btn.disabled=false;btn.textContent='导出';}
+}
+let reimportDev={id:'',name:''};let reLockPath='',reRpPath='';
+function openReimport(id){
+  const d=devById(id);reimportDev={id,name:d.name||''};reLockPath='';reRpPath='';
+  openModal('重新导入配对'+(d.name?' · '+d.name:''));
+  bodyEl().innerHTML=`<div class="muted" style="margin-top:0">选两份配对文件，服务器校验归属后采用（RPPairing 实连验证）；校验不过会原样报错。导入要管理员密码复核。</div>
+  <div class="field"><label>管理员密码复核</label><input id="rePw" type="password" placeholder="输入管理员密码"></div>
+  <div class="field"><label>lockdown 配对文件</label>
+  <button class="btn" style="width:100%;padding:13px" id="reLockPick">选择 lockdown 配对文件…</button>
+  <div class="muted" id="reLockName" style="margin-top:6px">还没选</div></div>
+  <div class="field"><label>RPPairing 配对文件</label>
+  <button class="btn" style="width:100%;padding:13px" id="reRpPick">选择 RPPairing 配对文件…</button>
+  <div class="muted" id="reRpName" style="margin-top:6px">还没选</div></div>
+  <label class="check-row"><input type="checkbox" id="reRecover">恢复模式（recover：现有配对损坏时勾选）</label>
+  <div style="display:flex;gap:12px;margin-top:6px">
+    <button class="btn" style="flex:1;padding:14px" onclick="goBack()">取消</button>
+    <button class="btn primary" style="flex:1;padding:14px" onclick="doReimport(this)">校验并导入</button></div>`;
+  const pickRe=async(kind)=>{
+    try{
+      const path=await invokeCmd('pick_pairing_file',
+        {title:kind==='lock'?'选择 lockdown 配对文件':'选择 RPPairing 配对文件'});
+      if(!path)return;
+      if(kind==='lock'){reLockPath=path;document.getElementById('reLockName').textContent=path.split(/[\\/]/).pop();}
+      else{reRpPath=path;document.getElementById('reRpName').textContent=path.split(/[\\/]/).pop();}
+    }catch(e){toast2('选文件失败：'+errText(e),'error');}
+  };
+  document.getElementById('reLockPick').onclick=()=>pickRe('lock');
+  document.getElementById('reRpPick').onclick=()=>pickRe('rp');
+}
+async function doReimport(btn){
+  const lockdownPath=reLockPath;
+  const rppairingPath=reRpPath;
+  const recover=document.getElementById('reRecover').checked;
+  const adminPassword=document.getElementById('rePw').value;
+  if(!adminPassword)return toast2('请输入管理员密码','error');
+  if(!lockdownPath||!rppairingPath)return toast2('两份配对文件都要选','error');
+  btn.disabled=true;btn.innerHTML='<span class="spinner"></span>校验导入中…';
+  try{
+    const r=await invokeCmd('reimport_pairing',{server:session.server,token:session.token,
+      deviceId:reimportDev.id,adminPassword,lockdownPath,rppairingPath,recover});
+    toast2((r&&r.message)||'配对已重新导入','ok',null,8000);
+    DATA=null;openDeviceManage(reimportDev.name,{fresh:true});
+  }catch(e){toast2('重新导入失败：'+errText(e),'error',()=>doReimport(btn));
+    btn.disabled=false;btn.textContent='校验并导入';}
+}
+async function syncDevice(btn,id,udid){
+  const d=devById(id);btn.disabled=true;btn.innerHTML='<span class="spinner"></span>同步中…';
+  try{
+    const r=await invokeCmd('sync_device',{server:session.server,token:session.token,deviceId:id,deviceUdid:udid||''});
+    toast2((r&&r.message)||('已从 '+(d.name||'设备')+' 同步'),'ok',null,8000);log('同步设备 '+(d.name||id));
+    DATA=null;STATUS=null;doRefresh(document.getElementById('refreshBtn'));
+    if(d.name)openDeviceManage(d.name,{fresh:true});
+  }catch(e){toast2('同步失败：'+errText(e),'error',()=>syncDevice(btn,id,udid));}
+  btn.disabled=false;btn.textContent='从设备同步';
+}
+// 添加 ID
+// 轮次只有一个口径（Nolan 2027-01-01）：服务端一次登录最多试 10 次，
+// 助手不再自己整轮重登；按钮显示的「第 X/10 次」直接同步服务端
+// loginProgress.attempt，不叫第几轮。
+let addIdFromModal=false,addIdLoginKey=null,addIdAttempt=0,addIdMaxAttempts=10;
+const ADD_ID_MAX_ATTEMPTS=10;
+function addIdSyncProgress(r){
+  const lp=r&&r.loginProgress;
+  if(lp){
+    if(lp.attempt)addIdAttempt=Math.max(1,Math.min(lp.attempt,ADD_ID_MAX_ATTEMPTS));
+    if(lp.maxAttempts)addIdMaxAttempts=lp.maxAttempts;
+  }
+  if(!addIdAttempt)addIdAttempt=1;
+  return '第 '+addIdAttempt+'/'+addIdMaxAttempts+' 次';
+}
+// 报错只说人话：原始英文/路径/网址进日志，不进按钮、不进提示
+function friendlyAddIdError(msg){
+  const m=String(msg||'');
+  // Apple 错误码优先于网络判断：错误链都带 .rs 路径，不能据此报网络
+  if(/-20970/.test(m)&&/initial login request/.test(m))return 'Apple 在登录第一步就拒绝了（-20970，密码还没校验），已换身份试了 '+addIdAttempt+' 次仍不行。请核对 Apple ID 邮箱有没有填错。';
+  if(/-20101|-22406|-20970|密码不对|密码错误|账号或密码/.test(m))return '账号或密码不对，请核对后再试。';
+  if(/-22410/.test(m))return '这个身份被 Apple 拒绝了（-22410，身份不匹配），服务器已换身份重试；若仍失败请再试一次添加。';
+  if(/-29004|-45061|-80045|-80046|-23782/.test(m))return '这个身份被 Apple 拒绝了，服务器已换身份重试；若仍失败请再试一次。';
+  if(/error sending request|reqwest|\bdns\b|connect.*(refused|reset|timeout)|timed out|\bnetwork\b|econn|socket|\b502\b|\b503\b|\b504\b/i.test(m))
+    return '网络连不上，服务器到 Apple 的请求没发出去。检查服务器网络或代理后再试。';
+  if(/anisette/i.test(m))return 'Anisette 服务没响应，换个地址或稍后再试。';
+  if(/429|-20209|限流|锁定/.test(m))return 'Apple 限流或账号被锁，先停一停，晚点再试。';
+  if(/验证码/.test(m))return m.replace(/https?:\/\/\S+/g,'').slice(0,120);
+  const clean=m.replace(/\S*\.rs:\d+\s*\|?/g,'').replace(/https?:\/\/\S+/g,'').replace(/\s+/g,' ').trim();
+  return (clean&&/[\u4e00-\u9fff]/.test(clean))?clean.slice(0,160):'Apple 登录失败，请稍后再试（详情在日志里）。';
+}
+function addIdBtn(btn,label){if(btn)btn.innerHTML='<span class="spinner"></span>'+esc(label);}
+function addIdDone(){addIdLoginKey=null;addIdAttempt=0;toast2('ID 已添加','ok');DATA=null;STATUS=null;if(addIdFromModal)openSwitchId(null,{fresh:true});else closeModalAll();doRefresh(document.getElementById('refreshBtn'));}
+function addIdShow2fa(prompt){
+  const numbers=(prompt&&prompt.numbers)||[];
+  const sel=numbers.find(n=>n.id===(prompt&&prompt.selectedNumberId))||numbers[0];
+  const hint=prompt&&prompt.sms?('验证码已通过短信发送'+(sel&&sel.lastTwoDigits?'到尾号 '+esc(sel.lastTwoDigits)+' 的号码':'')+'，请输入 6 位验证码')
+    :'验证码默认已推送到你的其他 Apple 设备，请输入 6 位验证码；没收到可以改发短信。';
+  const smsBtns=numbers.map(n=>`<button class="btn login-btn" style="margin-top:8px" onclick="addId2faAction('sendSms',${Number(n.id)},this)">没收到？短信发送到尾号 ${esc(n.lastTwoDigits||'')}</button>`).join('');
+  document.getElementById('twofa').innerHTML=`<div class="login-note" style="margin:4px 0 10px">${hint}</div>
+   <div class="field"><label>验证码</label><input id="code" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位验证码"></div>
+   <button class="btn primary login-btn" id="codeBtn" onclick="submit2fa()">提交验证码</button>
+   ${smsBtns}
+   <button class="btn login-btn" style="margin-top:8px" onclick="addId2faAction('sendToDevices',null,this)">重新发送到 Apple 设备</button>`;
+  document.getElementById('aidBtn')?.classList.add('hidden');
+  document.getElementById('code')?.focus();toast2('需要验证码','info');
+}
+async function addId2faAction(action,numberId,btn){
+  if(!addIdLoginKey)return toast2('登录会话已丢失，请重新登录添加','error');
+  const label=btn?btn.textContent:'';
+  if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner"></span>发送中…';}
+  try{
+    const body={loginKey:addIdLoginKey,action};if(numberId!=null)body.numberId=numberId;
+    const r=await api('POST','/helper/api/apple-login/2fa',body);
+    const outcome=await addIdPoll(r,document.getElementById('codeBtn')||btn);
+    if(outcome==='2fa')toast2(action==='sendSms'?'短信验证码已发送':'验证码已重新发送到 Apple 设备','ok');
+    if(outcome==='done'){const b=document.getElementById('aidBtn');
+      if(b){b.disabled=false;b.textContent='登录并添加';b.classList.remove('hidden');}}
+  }catch(e){
+    toast2('发送验证码失败：'+friendlyAddIdError(errText(e)),'error',null,9000);
+    log('发送验证码失败：'+errText(e));
+    if(btn){btn.disabled=false;btn.textContent=label;}
+  }
+}
+const addIdSleep=ms=>new Promise(res=>setTimeout(res,ms));
+// 服务端登录是异步的：begin 只启动，必须轮询到 done 才算添加成功，
+// needs2fa 时保存 loginKey 等验证码，finished+error 时如实报错。
+// 服务端在同一次登录里自动换身份重试（总共最多 10 次），每次轮询
+// 把服务端第几次同步到按钮上。
+async function addIdPoll(r,btn){
+  if(r&&r.loginKey)addIdLoginKey=r.loginKey;
+  let pollFails=0;
+  for(let i=0;i<450;i++){
+    const label=addIdSyncProgress(r);
+    if(r&&r.done){addIdDone();return 'done';}
+    if(r&&(r.needs2fa||r.prompt)){addIdShow2fa(r.prompt);return '2fa';}
+    if(r&&(r.error||r.finished)){const e=new Error(r.error||r.message||'Apple 登录失败');e.addIdAttempt=addIdAttempt;throw e;}
+    if(!addIdLoginKey)throw new Error('服务器没返回登录状态，请重试');
+    addIdBtn(btn,label+' 登录中…');
+    await addIdSleep(2000);
+    try{
+      r=await api('GET','/helper/api/apple-login/status?loginKey='+encodeURIComponent(addIdLoginKey));
+      pollFails=0;
+    }catch(e){
+      if(/登录已失效|管理员密码已变更|请先登录/.test(errText(e)))throw e;
+      if(++pollFails>=10)throw new Error('查询登录状态连续失败：'+errText(e));
+      addIdBtn(btn,label+' 登录中…');
+    }
+  }
+  const err=new Error('Apple 登录已等待 15 分钟仍未完成，服务器可能还在处理，请稍后回来看 ID 是否已添加，不要马上重复登录');
+  err.addIdPollTimeout=true;
+  throw err;
+}
+function openAddId(state){
+  addIdFromModal=document.getElementById('overlay').classList.contains('show');
+  openModal('添加 ID');
+  if(state==='error')return showError('Apple 登录失败：账号或密码不对',()=>openAddId());
+  bodyEl().innerHTML=`<div class="field"><label>Apple ID</label><input id="aid" placeholder="name@example.com"></div>
+  <div class="field"><label>密码</label><input id="apw" type="password" placeholder="Apple ID 密码"></div>
+  <div id="twofa"></div>
+  <button class="btn primary login-btn" id="aidBtn" onclick="submitAddId()">登录并添加</button>
+  <div class="login-note">密码只发给你的服务器登录 Apple，不存明文。需要验证码时会在这里输。服务器会自动换身份重试，总共最多试 10 次，按钮上会显示第几次；密码不对或限流会立即停。</div>`;
+}
+async function submitAddId(){
+  const btn=document.getElementById('aidBtn'),id=document.getElementById('aid').value.trim(),pw=document.getElementById('apw').value;
+  if(!id||!pw)return toast2('Apple ID 和密码都要填','error');
+  addIdLoginKey=null;addIdAttempt=0;addIdMaxAttempts=ADD_ID_MAX_ATTEMPTS;
+  btn.disabled=true;addIdBtn(btn,'第 1/'+ADD_ID_MAX_ATTEMPTS+' 次 登录中…');
+  let outcome=null;
+  try{
+    const r=await api('POST','/helper/api/apple-login',{appleId:id,password:pw});
+    outcome=await addIdPoll(r,btn);
+  }catch(e){
+    toast2('添加 ID 失败（已试 '+Math.max(addIdAttempt,1)+' 次）：'+friendlyAddIdError(errText(e)),'error',null,9000);
+    log('添加 ID 失败（已试 '+Math.max(addIdAttempt,1)+' 次）：'+errText(e));}
+  if(outcome!=='2fa'){btn.disabled=false;btn.textContent='登录并添加';btn.classList.remove('hidden');}
+}
+async function submit2fa(){
+  const code=document.getElementById('code').value.trim(),btn=document.getElementById('codeBtn');
+  if(!code)return toast2('请输入验证码','error');
+  if(!addIdLoginKey)return toast2('登录会话已丢失，请重新登录添加','error');
+  if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner"></span>验证中…';}
+  try{
+    const r=await api('POST','/helper/api/apple-login/2fa',{loginKey:addIdLoginKey,code});
+    const outcome=await addIdPoll(r,btn);
+    if(outcome==='done'){const b=document.getElementById('aidBtn');
+      if(b){b.disabled=false;b.textContent='登录并添加';b.classList.remove('hidden');}}
+  }catch(e){
+    toast2('验证码提交失败（已试 '+Math.max(addIdAttempt,1)+' 次）：'+friendlyAddIdError(errText(e)),'error',null,9000);
+    log('验证码提交失败：'+errText(e));
+    if(btn){btn.disabled=false;btn.textContent='提交验证码';}
+  }
+}
+// 切换 ID
+async function openSwitchId(state,opts){
+  openModal('切换 ID',false,{fresh:!!(opts&&opts.fresh)});showLoading();
+  try{const data=await ensureData();let accs=data.accounts||[];
+    if(state==='empty')accs=[];if(state==='error')throw new Error('连不上服务器');
+    if(!accs.length)return showEmpty('🪪','还没有 ID','<div style="margin-top:18px"><button class="btn primary" onclick="openAddId()">添加 ID</button></div>');
+    bodyEl().innerHTML=accs.map(a=>`<div class="row"><div class="row-main"><b>${esc(a.appleId)}</b><span>${esc(a.teamName||'')} · ${a.appCount??0} 个应用</span></div>
+      ${a.isPrimary?'<span class="badge">当前</span>':`<button class="btn primary" onclick="switchId(this,'${a.id}')">切换</button>`}
+      <button class="btn" onclick="destructiveBox('删除账号','删除后此 Apple ID 签名存储从服务器移除，关联应用不能再用它续签。','/helper/api/admin/accounts/${a.id}/delete',()=>openSwitchId(null,{fresh:true}))">删除账号</button></div>`).join('')
+      +'<div class="muted">切换走服务器主 ID 接口；服务器报错时会原样显示，也可以去门户切换。</div>';
+  }catch(e){showError('加载 ID 失败：'+e.message,()=>openSwitchId());}
+}
+async function switchId(btn,id){
+  if(!id)return toast2('服务器没给这个账号的 ID，没法在这里切换，请去门户切换','error');
+  btn.disabled=true;btn.innerHTML='<span class="spinner"></span>切换中…';
+  try{await api('POST',`/helper/api/admin/accounts/${id}/primary`,{});
+    toast2('已切换主 ID','ok');DATA=null;closeModalAll();doRefresh(document.getElementById('refreshBtn'));}
+  catch(e){toast2('切换失败：'+errText(e)+'（可去门户切换）','error',()=>switchId(btn,id));
+    btn.disabled=false;btn.textContent='切换';}
+}
+// 证书：明细含序列号真值/机器名/到期，每张可删（二次确认+密码复核）
+async function openCerts(state){
+  openModal('证书管理');showLoading();
+  try{await ensureData();if(state==='error')throw new Error('连不上服务器');
+    if(state==='empty')return showEmpty('📜','还没有证书','<div class="muted">添加 ID 并签名第一个应用后自动生成。</div>');
+    let certs=null,certResp=null;
+    if(invoke){try{certResp=await api('GET','/helper/api/admin/certificates');
+      certs=Array.isArray(certResp)?certResp:(certResp.certificates||null);}catch(e){certs=null;}}
+    if(!certs){certs=STATUS?.certificates||DATA.certificates||null;}
+    const c=certResp?.certCount??certs?.length??STATUS?.certCount??'?';
+    const l=certResp?.certLimit??STATUS?.certLimit??3;
+    const appleId=certResp?.appleId||'';
+    const certRows=(certs||[]).map(x=>{
+      const serial=x.serialNumber||x.serial||'';
+      const own=x.machineName==='jas';
+      return `<div class="row"><div class="row-main">
+      <b>${esc(x.name||appleId||'证书')}${own?' · 本服务器在用':x.machineName?' · '+esc(x.machineName):''}</b>
+      <span>${serial?'序列号 '+esc(serial):'序列号未提供'}${x.expiresAt?' · 到期 '+fmtTime(x.expiresAt):''}${x.status?' · '+esc(x.status):''}</span></div>
+      ${serial?`<button class="btn" onclick="deleteCert('${esc(serial)}',${own})">删除证书</button>`:''}</div>`;}).join('');
+    bodyEl().innerHTML=`<div class="row"><div class="row-main"><b>证书 ${c} / ${l}</b><span>${certs?'删掉一张能腾出名额；用它签的应用会打不开，要重新签名。':'服务器只提供数量，单张证书明细暂无接口，不编数据。'}</span></div></div>`
+    +certRows
+    +(certs?'':(DATA.accounts||[]).map(a=>`<div class="row"><div class="row-main"><b>${esc(a.appleId)}</b><span>${esc(a.teamName||'')} · ${a.appCount??0} 个应用</span></div>${a.isPrimary?'<span class="badge">主 ID</span>':''}</div>`).join(''));
+  }catch(e){showError('加载证书失败：'+errText(e),()=>openCerts());}
+}
+function deleteCert(serial,own){
+  destructiveBox('删除证书',
+    '确定删掉序列号 '+serial+' 这张证书？用这张证书签的应用会立即打不开，需要重新签名才能恢复。'
+    +(own?'这张是本服务器正在用的，删掉后下次签名会自动生成新证书。':''),
+    '/helper/api/admin/certificates/delete',
+    ()=>{STATUS=null;openCerts();},{serialNumber:serial});
+}
+// AppID
+async function openAppId(state){
+  openModal('AppID 管理',true);showLoading();
+  try{const data=await ensureData();let apps=data.apps||[];
+    if(state==='empty')apps=[];if(state==='error')throw new Error('连不上服务器');
+    if(!apps.length)return showEmpty('🧩','还没有已签应用');
+    const byDev={};apps.forEach(a=>{(byDev[a.deviceName]=byDev[a.deviceName]||[]).push(a);});
+    const _au=appIdUsageOf(data);
+    let html=`<div class="muted">AppID ${_au.used} / ${_au.max}${_au.estimated?'（估算，签名/续签后更新真值）':''}，按设备分组</div>`;
+    for(const[dev,list]of Object.entries(byDev)){html+=`<div class="sec-title">${esc(dev)}</div>`;
+      for(const a of list){html+=`<div class="row">${await iconHtml(a)}<div class="row-main"><b>${esc(a.displayName)}</b><span>${esc(a.bundleId||'')} · 剩余 ${fmtRemain(a.remainingSecs)}</span></div></div>`;}}
+    bodyEl().innerHTML=html;
+  }catch(e){showError('加载 AppID 失败：'+e.message,()=>openAppId());}
+}
+// 日志
+async function openLogs(state){
+  openModal(t('logs'),true);showLoading();
+  try{const data=await ensureData();if(state==='error')throw new Error('连不上服务器');
+    let lines=[...(data.notices||[]).map(n=>'[通知] '+n),
+      ...(data.jobs||[]).map(j=>`[任务] ${j.appName} @ ${j.deviceName} ${j.kind} ${j.status} ${fmtTime(j.startedAt)}`),...LOGS];
+    if(state==='empty')lines=[];
+    if(!lines.length)return showEmpty('🗒','还没有日志');
+    bodyEl().innerHTML=lines.map(l=>`<div class="logline">${esc(l)}</div>`).join('')
+      +`<div style="display:flex;gap:12px"><button class="btn" style="flex:1;padding:13px" onclick="navigator.clipboard.writeText(LOGS.join('\\n')).then(()=>toast2('已复制','ok')).catch(e=>toast2('复制失败','error'))">复制日志</button>
+        <button class="btn" style="flex:1;padding:13px" onclick="LOGS=[];saveLogs();renderLogCard();openLogs()">清空</button>
+        <button class="btn" style="flex:1;padding:13px" onclick="copyDiagnostics()">复制诊断信息（自动脱敏）</button></div>`;
+  }catch(e){showError('加载日志失败：'+e.message,()=>openLogs());}
+}
+// 设置
+async function openSettings(state,opts){
+  openModal(t('settings'),false,opts||{});showLoading();
+  let settings={anisetteUrl:''};
+  try{if(state==='error')throw new Error('连不上服务器');settings=await api('GET','/helper/api/admin/settings');}
+  catch(e){if(state==='error'||invoke)return showError('加载设置失败：'+e.message,()=>openSettings());
+    settings={anisetteUrl:'https://ani.stikstore.app',bind:'127.0.0.1:18786',logLevel:'info',databasePath:'/var/lib/jas/jas.db',ipaDir:'/var/lib/jas/ipas',intervalHours:6,refreshWindowDays:2,workerThreads:2,mdnsEnabled:true};}
+  const lang=localStorage.getItem('bh-lang')||'zh';let trans=settings.transportMode||settings.transport||localStorage.getItem('bh-transport')||'auto';if(!['auto','direct','loopback'].includes(trans))trans='auto';localStorage.setItem('bh-transport',trans);
+  bodyEl().innerHTML=`
+  <div class="sec-title">${t('lang')}</div>
+  <div class="seg"><button class="${lang==='zh'?'on':''}" onclick="setLang('zh',this)">中文</button><button class="${lang==='en'?'on':''}" onclick="setLang('en',this)">English</button></div>
+  <div class="sec-title">${t('transport')}</div>
+  ${[['auto',t('tAuto')],['direct',t('tDirect')],['loopback',t('tLoop')]].map(([v,t])=>`<button class="opt ${trans===v?'on':''}" data-trans="${v}" data-label="${t}" onclick="setTransport('${v}',this)">${t}${trans===v?' ✓':''}</button>`).join('')}
+  <div class="muted">${t('transportNote')}</div>
+  <div class="sec-title">${t('serverVer')}</div>
+  <div class="row"><div class="row-main"><b>${esc(session.server)}</b><span>${LANG==='zh'?'服务器版本':'Server'} ${esc(STATUS?.serverVersion||STATUS?.version||'—')} · ${t('helperVer')} ${APP_VER}</span></div>
+  <button class="btn" onclick="checkUpdate(this)">${t('checkUpdate')}</button></div>
+  <div class="field"><label>${t('anisette')}</label><input id="anisette" value="${esc(settings.anisetteUrl||'https://ani.stikstore.app')}" placeholder="https://ani.stikstore.app"></div>
+  <button class="btn primary" style="padding:14px" onclick="saveAnisette(this)">${t('saveAnisette')}</button>
+  <div class="muted">${t('anisetteNote')}</div>
+  <div class="sec-title">服务器设置（只读）</div>
+  <div class="info-grid">
+    <div class="info-cell"><span>监听地址</span><b>${esc(settings.bind??'—')}</b></div>
+    <div class="info-cell"><span>日志级别</span><b>${esc(settings.logLevel??'—')}</b></div>
+    <div class="info-cell"><span>数据库</span><b>${esc(settings.databasePath??'—')}</b></div>
+    <div class="info-cell"><span>IPA 目录</span><b>${esc(settings.ipaDir??'—')}</b></div>
+    <div class="info-cell"><span>续签调度检查间隔</span><b>${(settings.intervalHours??DATA?.intervalHours)!=null?'每 '+(settings.intervalHours??DATA.intervalHours)+' 小时':'—'}</b></div>
+    <div class="info-cell"><span>续签窗口</span><b>${(settings.refreshWindowDays??DATA?.refreshWindowDays)!=null?'到期前 '+(settings.refreshWindowDays??DATA.refreshWindowDays)+' 天':'—'}</b></div>
+    <div class="info-cell"><span>工作线程</span><b>${settings.workerThreads??'—'}</b></div>
+    <div class="info-cell"><span>mDNS 已启用</span><b>${(settings.mdnsEnabled??DATA?.mdnsEnabled)==null?'—':(settings.mdnsEnabled??DATA.mdnsEnabled)?'是':'否'}${settings.mdnsInterface?' · 网卡 '+esc(settings.mdnsInterface):''}</b></div>
+  </div>
+  <div class="muted">这些是服务器配置文件项，改要改服务器配置后重启。</div>
+  <div class="sec-title">修改管理员密码</div>
+  <div class="field"><label>旧密码</label><input id="pwOld" type="password" autocomplete="current-password" placeholder="请输入旧密码"></div>
+  <div class="field"><label>新密码（至少 12 位）</label><input id="pwNew" type="password" autocomplete="new-password" placeholder="请输入新密码"></div>
+  <div class="field"><label>确认新密码</label><input id="pwConfirm" type="password" autocomplete="new-password" placeholder="再输一次新密码"></div>
+  <button class="btn primary" style="padding:14px" onclick="changeAdminPassword(this,false)">修改密码</button>
+  <div class="muted">改完旧密码和已登录的助手令牌全部失效，要用新密码重新登录。</div>
+  <div class="sec-title">服务器备份</div>
+  <div class="muted" id="lastBackupLine">${localStorage.getItem('bh-last-backup')?'上次备份：'+new Date(+localStorage.getItem('bh-last-backup')).toLocaleString('zh-CN',{hour12:false})+'（30 天后提醒）':'还没有备份记录。建议先导出一份备份，存好导出密码。'}</div>
+  <div style="display:flex;gap:12px;flex-wrap:wrap">
+    <button class="btn primary" style="flex:1;padding:14px" onclick="openBackupExport()">导出备份</button>
+    <button class="btn" style="flex:1;padding:14px" onclick="openBackupImport()">导入备份</button></div>
+  <div class="muted">导出的是真备份文件（.sbbk，导出密码加密，含登录态和配对文件，令牌不导出）。导入会覆盖服务器当前数据，重启容器后生效，导入前服务器会自动备份当前数据。</div>
+  <button class="btn" style="padding:14px" onclick="confirmBox(t('logout'),LANG==='zh'?'退出并忘记此服务器？下次要重新输管理员密码。':'Sign out and forget this server? You will need the admin password again.',logout)">${t('logout')}</button>`;
+}
+function setLang(l,btn){LANG=l;localStorage.setItem('bh-lang',l);applyLang();openSettings(null,{noPush:true});toast2(l==='zh'?t('switchedZh'):t('switchedEn'),'ok');}
+async function setTransport(v,btn){
+  document.querySelectorAll('.opt[data-trans]').forEach(b=>{const on=b.dataset.trans===v;b.classList.toggle('on',on);b.textContent=b.dataset.label+(on?' ✓':'');});localStorage.setItem('bh-transport',v);
+  try{await api('POST','/helper/api/settings/transport',{mode:v});localStorage.setItem('bh-transport',v);toast2('传输模式已保存','ok');}
+  catch(e){localStorage.setItem('bh-transport',v);toast2('已在本机保存，服务器同步失败：'+e.message,'error',()=>setTransport(v,btn));}
+}
+async function checkUpdate(btn,silent){if(silent){if(window._updChecked)return;window._updChecked=1;}
+  const old=btn?btn.innerHTML:'';if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner"></span>检查中';}
+  try{
+    const r=await invokeCmd('check_update',{});
+    const cur=r.current||APP_VER,latest=r.latest||cur;
+    if(r.error&&!r.hasUpdate){if(!silent)toast2(r.error,'error');}
+    else if(r.hasUpdate){
+      openModal(t('checkUpdate'),false,silent?{root:true}:undefined); // 自动弹的更新是根弹窗，稍后再说直接回首页；设置里手动查的回设置
+      bodyEl().innerHTML=`<div class="row"><div class="row-main"><b>有新版本 v${esc(latest)}</b>
+        <span>当前 v${esc(cur)}，点立即更新会自动下载、验签，并覆盖当前这份程序后重启，不用手动下载，也不会装到别处多出一份。</span></div></div>
+        <div class="upd-notes"><b>更新内容</b>${r.notes?`<ul>${String(r.notes).split(/\n+/).map(x=>x.replace(/^[-•·]\s*/,'').trim()).filter(Boolean).map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'<ul><li>这一版没写更新说明。</li></ul>'}</div>
+        <div id="updProg" style="display:none;margin:14px 0">
+          <div style="height:10px;border-radius:99px;background:rgba(127,160,220,.25);overflow:hidden">
+            <div id="updBar" style="height:100%;width:0%;border-radius:99px;background:linear-gradient(90deg,#4da3ff,#7fd0ff);transition:width .2s"></div></div>
+          <div class="muted" id="updText">准备下载…</div></div>
+        <div style="display:flex;gap:12px">
+        <button class="btn primary" id="updBtn" style="flex:1;padding:14px" onclick="installUpdate(this)">立即更新</button>
+        <button class="btn" style="flex:1;padding:14px" onclick="goBack()">稍后再说</button></div>`;
+      log('检查更新：有新版 '+latest);
+    }else if(!silent)toast2('当前已是最新版 v'+cur,'ok');
+  }catch(e){if(!silent)toast2('检查更新失败：'+errText(e),'error');}
+  if(btn){btn.disabled=false;btn.innerHTML=old;}
+}
+let _updListening=false;
+async function installUpdate(btn){
+  btn.disabled=true;btn.innerHTML='<span class="spinner"></span>更新中';
+  const prog=document.getElementById('updProg');if(prog)prog.style.display='';
+  const listen=window.__TAURI__?.event?.listen;
+  if(listen&&!_updListening){_updListening=true;
+    try{await listen('update-progress',e=>{
+      const d=e.payload||{};const bar=document.getElementById('updBar'),tx=document.getElementById('updText');
+      if(d.done){if(bar)bar.style.width='100%';if(tx)tx.textContent='安装完成，正在重启…';return;}
+      if(bar&&d.pct!=null)bar.style.width=d.pct+'%';
+      if(tx)tx.textContent='下载中 '+(d.pct!=null?Math.round(d.pct)+'%':'')+(d.total?'（'+(d.downloaded/1048576).toFixed(1)+' / '+(d.total/1048576).toFixed(1)+' MB）':'');
+    });}catch(e){}
+  }
+  try{
+    await invokeCmd('install_update',{});
+    toast2('更新已安装，正在重启','ok');
+  }catch(e){
+    toast2('更新失败：'+errText(e),'error');log('更新失败：'+errText(e));
+    btn.disabled=false;btn.textContent='立即更新';
+    const tx=document.getElementById('updText');if(tx)tx.textContent='更新失败，可以再点立即更新重试。';
+  }
+}
+function openChangePassword(fromLogin,prefillOld){
+  openModal('修改管理员密码');
+  bodyEl().innerHTML=`
+  <div class="muted" style="margin-top:0">服务器：${esc(document.getElementById('server').value.trim()||session.server||'')}</div>
+  <div class="field"><label>旧密码</label><input id="pwOld" type="password" autocomplete="current-password" placeholder="请输入旧密码（初始密码也可以）" value="${esc(prefillOld||'')}"></div>
+  <div class="field"><label>新密码（至少 12 位）</label><input id="pwNew" type="password" autocomplete="new-password" placeholder="请输入新密码"></div>
+  <div class="field"><label>确认新密码</label><input id="pwConfirm" type="password" autocomplete="new-password" placeholder="再输一次新密码"></div>
+  <div style="display:flex;gap:12px">
+    <button class="btn primary" style="flex:1;padding:14px" onclick="changeAdminPassword(this,${fromLogin?'true':'false'})">修改密码</button>
+    <button class="btn" style="flex:1;padding:14px" onclick="goBack()">取消</button></div>`;
+}
+async function changeAdminPassword(btn,fromLogin){
+  const oldPw=document.getElementById('pwOld').value;
+  const newPw=document.getElementById('pwNew').value;
+  const confirmPw=document.getElementById('pwConfirm').value;
+  if(!oldPw||!newPw||!confirmPw)return toast2('旧密码、新密码、确认新密码都要填','error');
+  if(newPw.length<12)return toast2('新密码至少 12 位','error');
+  if(newPw!==confirmPw)return toast2('两次输入的新密码不一致','error');
+  if(newPw===oldPw)return toast2('新密码不能跟旧密码一样','error');
+  const server=fromLogin?document.getElementById('server').value.trim().replace(/\/$/,''):session.server;
+  if(!server.startsWith('https://'))return toast2('服务器地址必须是 https:// 开头','error');
+  btn.disabled=true;const oldHtml=btn.innerHTML;btn.innerHTML='<span class="spinner"></span>修改中';
+  try{
+    if(invoke){
+      // api 命令带令牌头；改密接口只认旧密码，初始密码没令牌也能改
+      const savedServer=session.server,savedToken=session.token;
+      session={server,token:savedToken||''};
+      try{await api('POST','/helper/api/admin/password',{currentPassword:oldPw,newPassword:newPw,confirmPassword:confirmPw});}
+      finally{session={server:savedServer,token:savedToken};}
+    }else{
+      const r=await fetch(server+'/helper/api/admin/password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({currentPassword:oldPw,newPassword:newPw,confirmPassword:confirmPw})});
+      const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j?.error?.message||('服务器返回 '+r.status));
+    }
+    log('管理员密码已修改');
+    if(fromLogin){
+      closeModalAll();document.getElementById('password').value='';
+      toast2('密码已修改，用新密码登录','ok');
+      document.getElementById('password').focus();
+    }else{
+      try{await invoke('session_clear');}catch(e){}
+      session={server,token:''};DATA=null;STATUS=null;closeModalAll();
+      document.getElementById('homePage').classList.add('hidden');
+      document.getElementById('loginPage').classList.remove('hidden');
+      document.getElementById('server').value=server;document.getElementById('password').value='';
+      toast2('密码已修改，用新密码重新登录','ok');
+    }
+  }catch(e){
+    toast2('改密失败：'+errText(e)+(errText(e).includes('旧密码不对')?(DATA?.mustChangePassword?'。旧密码填邮件里的初始密码，还没改过':'。旧密码填现在正在用的管理员密码'):'') ,'error',null,7000);log('改密失败');
+    btn.disabled=false;btn.innerHTML=oldHtml;
+  }
+}
+
+async function saveAnisette(btn){
+  btn.disabled=true;btn.innerHTML='<span class="spinner"></span>保存中';
+  try{await api('POST','/helper/api/admin/settings/anisette',{url:document.getElementById('anisette').value.trim()});toast2('已保存','ok');}
+  catch(e){toast2('保存失败：'+e.message,'error',()=>saveAnisette(btn));}
+  btn.disabled=false;btn.textContent=t('saveAnisette');
+}
+// 向导（五步真接线）：连接设备 → 配对上传 → Apple 登录 → 验证码 → 签名完成
+// 后端契约：wizard_start(server,token) / wizard_generate_pairing(server,token)
+// wizard_upload_pairing(server,token,udid,lockdownPath,rppairingPath,recover)
+// wizard_run(server,token,appleId,applePassword,code,confirmRotate?) + 事件 wizard-progress{pct,stagePct,msg}
+// 需验证码回 {ok:false,needCode:true,prompt,twofaSms,twofaNumbers}，带 code 再调继续
+let wizStep=0;
+const WIZ={udid:'',lockdownPath:'',rppairingPath:'',importOpen:false,recoverConfirm:false,appleId:'',password:'',prompt:'',twofaNumbers:[],twofaSms:false,
+  started:false,paired:false,busy:false,progress:{pct:0,stagePct:0,msg:''},listening:false};
+let wizUdid=''; // scanUsb 写入，保持兼容
+function openWizard(state){
+  openModal(t('wizTitle'),true);
+  wizStep=0;WIZ.started=false;WIZ.paired=false;WIZ.busy=false;WIZ.password='';WIZ.importOpen=false;WIZ.lockdownPath='';WIZ.rppairingPath='';
+  WIZ.progress={pct:0,stagePct:0,msg:''};
+  if(wizUdid)WIZ.udid=wizUdid;
+  if(state==='error')return showError('创建向导会话失败：连不上服务器',()=>openWizard());
+  ensureWizListener();renderWizard();
+}
+async function ensureWizListener(){
+  if(WIZ.listening)return;
+  const listen=window.__TAURI__?.event?.listen;
+  if(!listen)return;
+  try{await listen('wizard-progress',e=>{
+    const d=e.payload||{};
+    WIZ.progress={pct:d.pct??WIZ.progress.pct,stagePct:d.stagePct??WIZ.progress.stagePct,msg:d.msg||''};
+    const bar=document.getElementById('wizPctBar'),stage=document.getElementById('wizStageBar'),
+      msg=document.getElementById('wizProgMsg'),pct=document.getElementById('wizPctText');
+    if(bar)bar.style.width=Math.min(100,Math.max(0,WIZ.progress.pct))+'%';
+    if(stage)stage.style.width=Math.min(100,Math.max(0,WIZ.progress.stagePct))+'%';
+    if(msg&&WIZ.progress.msg)msg.textContent=WIZ.progress.msg;
+    if(pct)pct.textContent=Math.round(WIZ.progress.pct)+'%';
+  });WIZ.listening=true;}catch(e){log('向导进度监听失败：'+errText(e));}
+}
+function wizProgHtml(){
+  const pr=WIZ.progress;
+  return `<div class="wiz-prog">
+    <div style="display:flex;align-items:center;gap:10px"><span class="muted" style="margin:0" id="wizProgMsg">${esc(pr.msg||'等待开始…')}</span>
+    <span style="flex:1"></span><b id="wizPctText">${Math.round(pr.pct)}%</b></div>
+    <div class="wiz-line"><div class="wiz-bar" id="wizPctBar" style="width:${pr.pct}%"></div></div>
+    <div class="wiz-stage"><div id="wizStageBar" style="width:${pr.stagePct}%"></div></div></div>`;
+}
+async function wizPickPairing(kind){
+  try{
+    const p=await invokeCmd('pick_pairing_file',{title:kind==='lock'?'选择 lockdown 配对文件':'选择 RPPairing 配对文件'});
+    if(!p)return;
+    if(kind==='lock')WIZ.lockdownPath=p;else WIZ.rppairingPath=p;
+    renderWizard();
+  }catch(e){toast2('选文件失败：'+errText(e),'error');}
+}
+function wizFileName(p){return p?p.split(/[\\/]/).pop():'';}
+function renderWizard(){
+  WIZ.busy=false; // 新一步的按钮必须能点：上一步的 busy 不能带过来（曾致第 2 步点下一步毫无反应）
+  const steps=[t('s1'),t('s2'),t('s3'),t('s4'),t('s5')];
+  const bodies=[
+  // 0 连接设备
+  `<div class="row" style="align-items:flex-start"><div class="row-main">
+    <b>${t('wizHintTitle')}</b>
+    <span style="display:block;margin-top:8px;line-height:1.75">${t('wizHint1')}<br>${t('wizHint2')}</span>
+    <span style="display:block;margin-top:12px;line-height:1.75"><b style="display:inline;font-size:14.5px">● ${t('wizCheck')}</b><br>
+    ○ ${t('wizDevMode')}<br>${t('wizIosVer')}<br>${t('wizImport')}</span></div></div>
+   <div class="row" style="align-items:flex-start"><div class="row-main">
+    <button class="btn" style="padding:13px;width:100%;text-align:left" onclick="WIZ.importOpen=!WIZ.importOpen;renderWizard()">${WIZ.importOpen?'▾':'▸'} 导入现成配对文件（可选）</button>
+    ${WIZ.importOpen?`<span style="display:block;margin-top:8px;line-height:1.75">下一步会先检测电脑上已有的 lockdown 配对文件，有效直接复用免点信任，无效才新配对。也可以选两份现成配对文件，校验归属后采用。</span>
+    <div style="display:flex;gap:10px;margin-top:12px">
+      <button class="btn" style="flex:1;padding:13px" onclick="wizPickPairing('lock')">${WIZ.lockdownPath?'lockdown：'+esc(wizFileName(WIZ.lockdownPath)):'选择 lockdown 配对文件'}</button>
+      <button class="btn" style="flex:1;padding:13px" onclick="wizPickPairing('rp')">${WIZ.rppairingPath?'RPPairing：'+esc(wizFileName(WIZ.rppairingPath)):'选择 RPPairing 配对文件'}</button>
+    </div>`:''}
+    <button class="btn" style="padding:13px;margin-top:12px" onclick="wizDetect(this)">检测设备</button>
+    <div id="wizDev" class="muted">${WIZ.udid?'已锁定设备 …'+esc(WIZ.udid.slice(-4)):''}</div>
+   </div></div>`,
+  // 1 配对上传
+  `${WIZ.recoverConfirm?`<div class="row" style="align-items:flex-start"><div class="row-main">
+    <b>这台设备已在服务器登记</b>
+    <span style="display:block;margin-top:8px;line-height:1.75">继续将走「已知设备恢复」：用本次配对覆盖服务器上的旧配对，并撤销这台设备的旧令牌。确认这是你自己的设备再继续。</span>
+    <div style="display:flex;gap:10px;margin-top:12px">
+      <button class="btn primary" style="flex:1;padding:13px" onclick="wizRecoverConfirm()">确认恢复，覆盖配对</button>
+      <button class="btn" style="flex:1;padding:13px" onclick="wizRecoverCancel()">取消</button>
+    </div>
+   </div></div>`:''}
+  <div class="row" style="align-items:flex-start"><div class="row-main">
+    <b>${WIZ.lockdownPath&&WIZ.rppairingPath?'校验并上传导入配对':'检测已有配对并上传'}</b>
+    <span style="display:block;margin-top:8px;line-height:1.75">${WIZ.lockdownPath&&WIZ.rppairingPath
+      ?'点下一步后校验两份配对文件归属当前设备，通过后上传服务器。'
+      :'点下一步后先检测电脑已有配对，有效直接复用免点信任；没有或已失效才生成新配对（手机弹「信任此电脑」时点信任并输锁屏密码），之后上传服务器。信任弹窗由 iOS 显示，配对请求里没有语言字段、助手改不了弹窗语言，只能改弹窗里显示的电脑名（SideBridge）；系统是中文时弹窗仍可能是英文（与地区设置有关），看到 Trust 点它并输锁屏密码即可。'}</span>
+    ${WIZ.udid?`<span style="display:block;margin-top:8px">当前设备 …${esc(WIZ.udid.slice(-4))}</span>`:''}
+   </div></div>${wizProgHtml()}`,
+  // 2 Apple 登录
+  `<div class="field"><label>Apple ID</label><input id="wizAid" placeholder="name@example.com" value="${esc(WIZ.appleId)}" autocomplete="username"></div>
+   <div class="field"><label>Apple ID 密码</label><input id="wizApw" type="password" placeholder="Apple ID 密码" autocomplete="current-password"></div>
+   <div class="login-note">密码只经后端发给你的服务器登录 Apple，不存明文。需要验证码时下一步输入。</div>${wizProgHtml()}`,
+  // 3 验证码
+  `<div class="field"><label>验证码</label><input id="wizCode" class="code-input" inputmode="numeric" maxlength="8" placeholder="······"></div>
+   <div class="login-note">${WIZ.prompt?esc(WIZ.prompt):(WIZ.twofaSms?'验证码已通过短信发送，输 6 位验证码点下一步继续签名安装。':'验证码默认已推送到你其他 Apple 设备，输 6 位验证码点下一步继续签名安装；没收到可以改发短信。')}</div>
+   ${(WIZ.twofaNumbers||[]).map(n=>`<button class="btn" style="width:100%;padding:13px;margin-top:8px" onclick="wiz2faAction('sendSms',${Number(n.id)},this)">没收到？短信发送到尾号 ${esc(n.lastTwoDigits||'')}</button>`).join('')}
+   <button class="btn" style="width:100%;padding:13px;margin-top:8px" onclick="wiz2faAction('sendToDevices',null,this)">重新发送到 Apple 设备</button>${wizProgHtml()}`,
+  // 4 完成
+  `<div class="empty" style="padding:26px"><div class="big">🎉</div>
+    <div>设备已接入，SideBridge 已签名安装。回到首页就能看到这台设备。</div></div>${wizProgHtml()}`];
+  bodyEl().innerHTML=`<div class="muted" style="text-align:center;margin-top:0">${t('wizSub')}</div>
+  <div class="wiz-line"><div class="wiz-bar" style="width:${(wizStep+1)/5*100}%"></div></div>
+  <div class="steps" style="padding:0 10px">${steps.map((label,i)=>`<div class="step ${i===wizStep?'now':''}"><div class="dot">${i<wizStep?'✓':i+1}</div><label>${label}</label></div>${i<4?'<div class="line"></div>':''}`).join('')}</div>
+  <div class="muted" style="text-align:center;font-size:15.5px">${[t('wiz0'),t('wiz1'),t('wiz2'),t('wiz3'),t('wiz4')][wizStep]}</div>
+  ${bodies[wizStep]}
+  <div id="wizMsg"></div>
+  <div style="display:flex;gap:12px">
+    ${wizStep>0&&wizStep<4?'<button class="btn" style="flex:1;padding:14px" id="wizBack" onclick="wizStep--;renderWizard()">上一步</button>':''}
+    <button class="btn primary" style="flex:2;padding:14px" id="wizNext" onclick="wizNext()">${wizStep===4?'完成，回首页':'下一步'}</button></div>`;
+  const code=document.getElementById('wizCode');if(code)code.focus();
+}
+async function wizDetect(btn){
+  btn.disabled=true;btn.innerHTML='<span class="spinner"></span>检测设备中…';
+  try{
+    const d=await invokeCmd('detect_device',{});
+    WIZ.udid=d.udid||'';wizUdid=WIZ.udid;
+    const el=document.getElementById('wizDev');
+    if(el)el.textContent='已找到设备 '+(d.name?d.name+' ':'')+'…'+(d.udidTail||WIZ.udid.slice(-4))+(d.iosVersion?' · iOS '+d.iosVersion:'')+(d.freeSlotsUsed!=null?' · 已用免费名额 '+d.freeSlotsUsed:'');
+    toast2('已检测到设备','ok');
+  }catch(e){toast2('检测失败：'+errText(e),'error',()=>wizDetect(btn));}
+  btn.disabled=false;btn.textContent='检测设备';
+}
+function wizBusy(on,label){
+  WIZ.busy=on;
+  const btn=document.getElementById('wizNext'),back=document.getElementById('wizBack');
+  if(btn){btn.disabled=on;btn.innerHTML=on?'<span class="spinner"></span>'+(label||'处理中…'):(wizStep===4?'完成，回首页':'下一步');}
+  if(back)back.disabled=on;
+}
+async function wizEnsureStarted(){
+  if(WIZ.started)return;
+  await invokeCmd('wizard_start',{server:session.server,token:session.token});
+  WIZ.started=true;log('向导会话已创建');
+}
+async function wizRun(code){
+  const r=await invokeCmd('wizard_run',{server:session.server,token:session.token,
+    appleId:WIZ.appleId,applePassword:WIZ.password,code:code||null});
+  if(r&&r.ok===false&&!r.needCode)throw new Error(r.message||'向导运行失败');
+  return r||{};
+}
+const wizNeeds2fa=r=>!!(r&&(r.needCode||r.needs2fa||r.needsTwoFactor||r.twoFactor||r.status==='needs_2fa'));
+async function wiz2faAction(action,numberId,btn){
+  const label=btn?btn.textContent:'';
+  if(btn){btn.disabled=true;btn.innerHTML='<span class="spinner"></span>发送中…';}
+  try{
+    const r=await invokeCmd('wizard_2fa_action',{server:session.server,token:session.token,action,numberId:numberId??null});
+    if(r&&r.ok===false&&!r.needCode)throw new Error(r.message||'发送验证码失败');
+    WIZ.prompt=(r&&r.prompt)||'';WIZ.twofaNumbers=(r&&r.twofaNumbers)||WIZ.twofaNumbers;WIZ.twofaSms=!!(r&&r.twofaSms);
+    renderWizard();
+    toast2(action==='sendSms'?'短信验证码已发送':'验证码已重新发送到 Apple 设备','ok');
+  }catch(e){
+    toast2('发送验证码失败：'+friendlyAddIdError(errText(e)),'error',null,9000);
+    log('向导发送验证码失败：'+errText(e));
+    if(btn){btn.disabled=false;btn.textContent=label;}
+  }
+}
+async function wizPairUpload(recover){
+  wizBusy(true,recover?'已知设备恢复中…':(WIZ.lockdownPath?'校验上传配对中…':'检测已有配对中…'));
+  // 已登记设备直接复用：服务端已有 lockdown+rppairing 双配对时
+  // 不再生成新配对、不弹信任、不走恢复覆盖。以前向导每次都走
+  // 生成流程，本机 RPPairing 缓存不存在就新建身份弹信任，
+  // 哪怕服务端明明已有有效配对。
+  if(!recover&&!WIZ.lockdownPath&&WIZ.udid){
+    try{
+      const fresh=await invoke('overview',{server:session.server,token:session.token});
+      DATA=fresh;
+      const norm=u=>String(u||'').replace(/-/g,'').toUpperCase();
+      const dev=(fresh.devices||[]).find(x=>norm(x.udid)===norm(WIZ.udid));
+      const types=(dev&&dev.pairingTypes)||[];
+      if(dev&&types.includes('lockdown')&&types.includes('rppairing')){
+        WIZ.paired=true;WIZ.recoverConfirm=false;
+        toast2('这台设备已登记，复用已有配对，免点信任','ok');
+        log('向导复用服务端已有双配对，跳过生成配对');
+        if(USB_DEV)syncDeviceName(USB_DEV);
+        wizStep=2;renderWizard();return;
+      }
+    }catch(e){/* 查不到就走原生成流程 */}
+  }
+  await wizEnsureStarted();
+  let r;
+  if(WIZ.lockdownPath&&WIZ.rppairingPath){
+    r=await invokeCmd('wizard_upload_pairing',{server:session.server,token:session.token,
+      udid:WIZ.udid,lockdownPath:WIZ.lockdownPath,rppairingPath:WIZ.rppairingPath,recover:!!recover});
+  }else{
+    r=await invokeCmd('wizard_generate_pairing',{server:session.server,token:session.token,udid:WIZ.udid,recover:!!recover});
+  }
+  if(r&&r.ok===false)throw new Error(r.message||'配对失败');
+  WIZ.paired=true;WIZ.recoverConfirm=false;
+  toast2('配对已上传'+(r&&r.lockdownUploadFailed?'（lockdown 降级）':''),'ok');log('向导配对完成');
+  wizStep=2;renderWizard();
+}
+async function wizRecoverConfirm(){
+  WIZ.recoverConfirm=false;
+  try{await wizPairUpload(true);}
+  catch(e){toast2('已知设备恢复失败：'+errText(e),'error');log('向导失败：'+errText(e));wizBusy(false);renderWizard();}
+}
+function wizRecoverCancel(){
+  // 取消：回向导上一步，不覆盖配对、不撤销旧令牌。
+  WIZ.recoverConfirm=false;wizStep=0;renderWizard();
+  toast2('已取消恢复，配对和旧令牌都没动','info');
+}
+async function wizNext(){
+  if(WIZ.busy)return toast2('正在处理中，请稍等','info');
+  if(wizStep===4){WIZ.password='';closeModalAll();toast2('向导完成，设备已接入','ok');
+    DATA=null;doRefresh(document.getElementById('refreshBtn'));return;}
+  try{
+    if(wizStep===0){
+      if((WIZ.lockdownPath&&!WIZ.rppairingPath)||(!WIZ.lockdownPath&&WIZ.rppairingPath))
+        return toast2('导入配对要两份文件都选，或都留空自动检测已有配对','error');
+      wizBusy(true,'连接设备中…');
+      if(!WIZ.udid){const d=await invokeCmd('detect_device',{});WIZ.udid=d.udid||'';wizUdid=WIZ.udid;
+        if(!WIZ.udid)throw new Error('没发现 USB 设备：插线、解锁停在主屏幕再试');}
+      await wizEnsureStarted();
+      wizStep=1;renderWizard();
+    }else if(wizStep===1){
+      await wizPairUpload(false);
+    }else if(wizStep===2){
+      WIZ.appleId=document.getElementById('wizAid').value.trim();
+      WIZ.password=document.getElementById('wizApw').value;
+      if(!WIZ.appleId||!WIZ.password)return toast2('Apple ID 和密码都要填','error');
+      wizBusy(true,'Apple 登录并签名安装中…');
+      let r;
+      try{r=await wizRun(null);}
+      catch(e){ if(/2fa|two.?factor|验证码|verification/i.test(errText(e))){wizStep=3;renderWizard();
+          toast2('需要验证码','info');return;} throw e; }
+      if(wizNeeds2fa(r)){WIZ.prompt=r.prompt||'';WIZ.twofaNumbers=r.twofaNumbers||[];WIZ.twofaSms=!!r.twofaSms;wizStep=3;renderWizard();toast2('需要验证码','info');return;}
+      WIZ.progress={pct:100,stagePct:100,msg:'签名安装完成'};
+      wizStep=4;renderWizard();
+    }else if(wizStep===3){
+      const code=document.getElementById('wizCode').value.trim();
+      if(!/^\d{4,8}$/.test(code))return toast2('验证码是 4–8 位数字','error');
+      wizBusy(true,'验证码校验并签名安装中…');
+      const r=await wizRun(code);
+      if(wizNeeds2fa(r)){WIZ.twofaNumbers=r.twofaNumbers||WIZ.twofaNumbers;WIZ.twofaSms=!!r.twofaSms;renderWizard();toast2('验证码不对或已过期，请重新输入','error');return;}
+      WIZ.password='';
+      WIZ.progress={pct:100,stagePct:100,msg:'签名安装完成'};
+      wizStep=4;renderWizard();
+    }
+  }catch(e){
+    // 409 设备已登记：向导内直接弹已知设备恢复确认，
+    // 管理员确认后覆盖配对、撤销旧令牌继续；取消回上一步。
+    if(wizStep===1&&/409|pairing_device_known|pairing_recovery|已在服务器登记|已知设备/.test(errText(e))){
+      WIZ.recoverConfirm=true;wizBusy(false);renderWizard();
+      log('向导失败：'+errText(e));return;
+    }
+    toast2('向导失败：'+errText(e),'error',wizNext);log('向导失败：'+errText(e));
+    wizBusy(false);
+    const btn=document.getElementById('wizNext');if(btn)btn.textContent='重试';
+  }
+}
+
+// ===== 深浅色 / 中英文 / 窗口控制 / toast 收回动画 =====
+const I18N={
+ zh:{appName:'签名助手',serverAddr:'服务器地址',adminPw:'管理员密码',serverPh:'https://你的服务器',pwPh:'请输入管理员密码',
+  checkingLogin:'正在检查登录状态…',loginNote:'登录后记住登录态 30 天：令牌存系统凭据库，不存明文密码。',login:'登录',connectDev:'连接设备',logs:'日志',settings:'设置',
+  helloSub:'这是你的设备连接与签名状态，一切运行正常。',
+  s1:'连接设备',s2:'配对上传',s3:'Apple 登录',s4:'验证码',s5:'签名完成',server:'服务器',connected:'已连接',paired:'配对成功',
+  serverNote:'签名在你的服务器上完成，私钥不出服务器。',quota:'签名额度',certs:'证书',manage:'管理',quick:'快速操作',
+  refreshStatus:'刷新状态',renewAll:'一键续签全部',logout:'退出并忘记此服务器',apps:'已装应用',install:'安装 IPA',refresh:'刷新',
+  addDev:'添加设备',curId:'当前 ID ',morning:'早上好',afternoon:'下午好',evening:'晚上好',
+  theme:'外观模式',dark:'深色',light:'浅色',lang:'界面语言 / Language',transport:'传输模式',
+  tAuto:'自动（直连优先，失败回退）',tDirect:'只直连',tLoop:'只回环',
+  transportNote:'推荐自动。直连不用开回环 VPN，不跟 Loon 冲突；直连不行自动换回环。',
+  serverVer:'服务器与版本',checkUpdate:'检查更新',anisette:'Anisette 地址',saveAnisette:'保存 Anisette 地址',
+  anisetteNote:'默认地址已填好，可改成自己的。改 Anisette 会清掉服务器缓存的 Apple 登录令牌，下次签名重新取。',
+  helperVer:'小助手',retry:'重试',saved:'已保存',switchedZh:'已切中文',switchedEn:'Switched to English',
+  themeDark:'已切深色模式',themeLight:'已切浅色模式',
+  wizTitle:'添加设备',wizSub:'五步向导：连接设备、配对上传、Apple 登录、验证码、签名完成。',
+  wiz0:'数据线连接手机，解锁停在主屏幕，点下一步。',wiz1:'生成或校验配对并上传，手机弹信任时点信任。',
+  wiz2:'用 Apple ID 登录，服务器据此签名。',wiz3:'输入 Apple 验证码继续。',wiz4:'完成！设备会出现在首页。',
+  wizHintTitle:'连接设备提示',wizHint1:'请用数据线连接手机，手机解锁停在主屏幕。',
+  wizHint2:'手机弹出「信任此电脑」时点信任并输锁屏密码。',wizCheck:'开始前检查',
+  wizDevMode:'开发者模式已开（设置 - 隐私与安全性）',
+  wizIosVer:'iOS 版本点检测后读真机（配对最低 iOS 17.4，26.4 以下只走回环）。',
+  wizImport:'或导入现成配对（选两份文件、检测设备，再校验；不必重新生成）。'},
+ en:{appName:'Signing Helper',serverAddr:'Server address',adminPw:'Admin password',serverPh:'https://your-server',pwPh:'Enter admin password',
+  checkingLogin:'Checking sign-in status…',loginNote:'Stay signed in for 30 days: token in system credential store, password never stored.',login:'Sign in',connectDev:'Connect device',logs:'Logs',settings:'Settings',
+  helloSub:'Your device connections and signing status. All running normally.',
+  s1:'Connect',s2:'Pairing',s3:'Apple sign-in',s4:'Code',s5:'Done',server:'Server',connected:'Connected',paired:'Paired',
+  serverNote:'Signing happens on your server. The private key never leaves it.',quota:'Signing quota',certs:'Certificates 1 / 3',manage:'Manage',quick:'Quick actions',
+  refreshStatus:'Refresh status',renewAll:'Renew all',logout:'Sign out & forget server',apps:'Installed apps',install:'Install IPA',refresh:'Refresh',
+  addDev:'Add device',curId:'Current ID ',morning:'Good morning',afternoon:'Good afternoon',evening:'Good evening',
+  theme:'Appearance',dark:'Dark',light:'Light',lang:'界面语言 / Language',transport:'Transport mode',
+  tAuto:'Auto (direct first, fallback)',tDirect:'Direct only',tLoop:'Loopback only',
+  transportNote:'Auto recommended. Direct needs no loopback VPN and will not clash with Loon; falls back automatically.',
+  serverVer:'Server & version',checkUpdate:'Check for updates',anisette:'Anisette address',saveAnisette:'Save Anisette address',
+  anisetteNote:'Default address is prefilled; change it to your own if needed. Changing it clears cached Apple login tokens on the server.',
+  helperVer:'Helper',retry:'Retry',saved:'Saved',switchedZh:'已切中文',switchedEn:'Switched to English',
+  themeDark:'Dark mode on',themeLight:'Light mode on',
+  wizTitle:'Add device',wizSub:'Five-step wizard: connect, pairing upload, Apple sign-in, verification code, signing done.',
+  wiz0:'Connect by cable, unlocked on the Home Screen, then tap Next.',wiz1:'Generate or verify pairing and upload; tap Trust if asked.',
+  wiz2:'Sign in with your Apple ID for signing.',wiz3:'Enter the Apple verification code.',wiz4:'Done! The device will appear on the home page.',
+  wizHintTitle:'Connect device tips',wizHint1:'Connect the phone with a cable, unlocked, on the Home Screen.',
+  wizHint2:'When “Trust This Computer” appears, tap Trust and enter the passcode.',wizCheck:'Before you start',
+  wizDevMode:'Developer Mode is on (Settings – Privacy & Security)',
+  wizIosVer:'iOS version is read from the device on detection (pairing needs iOS 17.4+; below 26.4 loopback only).',
+  wizImport:'Or import an existing pairing (fill paths, detect device, then verify; no need to regenerate).'}
+};
+let LANG=localStorage.getItem('bh-lang')||'zh';
+const t=k=>(I18N[LANG]&&I18N[LANG][k])||I18N.zh[k]||k;
+function applyLang(){
+  document.documentElement.lang=LANG==='zh'?'zh-CN':'en';
+  document.querySelectorAll('[data-i18n]').forEach(el=>{el.textContent=t(el.dataset.i18n);});
+  document.querySelectorAll('[data-i18n-ph]').forEach(el=>{el.placeholder=t(el.dataset.i18nPh);});
+  if(DATA)renderHome(DATA);
+}
+function applyTheme(){
+  const th=localStorage.getItem('bh-theme2')||'dark';
+  document.documentElement.dataset.theme=th;
+  document.querySelectorAll('.theme-seg button').forEach(b=>b.classList.toggle('on',b.dataset.themeVal===th));
+}
+function setTheme(th){
+  if((localStorage.getItem('bh-theme2')||'dark')===th)return;
+  localStorage.setItem('bh-theme2',th);applyTheme();
+  toast2(th==='dark'?t('themeDark'):t('themeLight'),'ok');
+}
+async function winCtl(act){
+  if(invoke){try{await invoke('win_ctl',{act});}catch(e){}}
+}
+applyTheme();applyLang();
+requestAnimationFrame(()=>{try{window.__TAURI__?.window?.getCurrentWindow?.()?.show?.();}catch(e){}});
+document.querySelector('.titlebar').addEventListener('mousedown',e=>{if(e.button===0&&!e.target.closest('button'))winCtl('drag');});
+document.querySelector('.titlebar').addEventListener('dblclick',e=>{if(!e.target.closest('button'))winCtl('max');});
+// toast：统一浮窗堆叠，短时间内多条时新的插到最上面，旧的往下排、各自到期消失
+function showToast(html,type,retryFn,ms){
+  const stack=document.getElementById('toastStack');if(!stack)return;
+  const el=document.createElement('div');
+  el.className='toast '+(type||'error');el.innerHTML=html;
+  el.querySelectorAll('button').forEach(b=>b.remove()); // 通知不带按钮，兜底剥掉
+  stack.prepend(el);
+  while(stack.children.length>5)stack.lastElementChild.remove(); // 最多留 5 条，最旧的先走
+  requestAnimationFrame(()=>requestAnimationFrame(()=>el.classList.add('show')));
+  setTimeout(()=>{el.classList.add('retract');setTimeout(()=>el.remove(),240);},ms||4200);
+}
+
+// 记住登录：启动读系统凭据库，令牌未过期且服务器认就直接进首页
+function showLoginPage(){document.getElementById('checkPage').classList.add('hidden');document.getElementById('loginPage').classList.remove('hidden');}
+async function tryAutoLogin(){
+  if(!invoke){showLoginPage();return;}
+  try{
+    const saved=await invoke('session_load');
+    if(!saved||!saved.server||!saved.token){showLoginPage();return;}
+    document.getElementById('server').value=saved.server;
+    const exp=saved.expiresAt;
+    const expMs=typeof exp==='number'?(exp>1e12?exp:exp*1000):(exp?Date.parse(exp):0);
+    if(expMs&&expMs<Date.now()){await invoke('session_clear').catch(()=>{});showLoginPage();return;}
+    const data=await invoke('overview',{server:saved.server,token:saved.token});
+    session={server:saved.server,token:saved.token};
+    renderHome(data);refreshCertCount();
+    document.getElementById('checkPage').classList.add('hidden');
+    document.getElementById('loginPage').classList.add('hidden');
+    const home=document.getElementById('homePage');home.classList.remove('hidden');home.classList.add('fade-in');
+    startUsbPoll();
+    log('[连接] 已连接服务器 '+saved.server+'，已用记住的登录进入');setTimeout(()=>checkUpdate(null,true).catch(()=>{}),2500);
+  }catch(e){ showLoginPage(); /* 令牌失效/连不上就转登录页，服务器地址已预填 */ }
+}
+// 截图演示参数
+const q=new URLSearchParams(location.search);
+if(!q.get('demo')&&!q.get('modal'))setTimeout(()=>{tryAutoLogin().catch(()=>{});},350);
+if(q.get('demo')||q.get('modal')||q.get('wizstep')!=null)document.getElementById('checkPage').classList.add('hidden');
+if(q.get('demo')==='home'){session={server:'https://test.aurorlab.com',token:'demo'};DATA=DEMO;renderHome(DEMO);scanUsb(false);
+  document.getElementById('loginPage').classList.add('hidden');document.getElementById('homePage').classList.remove('hidden');}
+if(q.get('shot')){document.querySelectorAll('.fade-in').forEach(e=>e.classList.remove('fade-in'));const st=document.createElement('style');st.textContent='*{transition:none!important;animation-duration:.01s!important}';document.head.appendChild(st);}
+if(q.get('modal')){document.getElementById('loginPage').classList.remove('hidden');const m=q.get('modal'),st=q.get('state');
+  const map={apps:()=>openApps('玉璋 iPad',st),install:()=>openInstall('玉璋 iPad',st),addid:()=>openAddId(st),
+  switchid:()=>openSwitchId(st),certs:()=>openCerts(st),appid:()=>openAppId(st),logs:()=>openLogs(st),
+  settings:()=>openSettings(st),wizard:()=>openWizard(st),devmanage:()=>openDeviceManage('玉璋 iPad')};
+  setTimeout(()=>{if(st==='loading'){openModal('加载中');showLoading();}else if(map[m])map[m]();},300);}
+if(q.get('wizstep')!=null){session={server:'https://test.aurorlab.com',token:'demo'};DATA=DEMO_FULL;STATUS=DEMO_STATUS;
+  document.getElementById('loginPage').classList.add('hidden');document.getElementById('homePage').classList.remove('hidden');renderHome(DEMO);
+  setTimeout(()=>{openWizard();wizStep=Math.min(4,Math.max(0,+q.get('wizstep')||0));
+    if(q.get('wizprog')){const[a,b,m]=q.get('wizprog').split('|');WIZ.progress={pct:+a||0,stagePct:+b||0,msg:m||''};}
+    WIZ.udid='demo0000A1B2';renderWizard();},300);}
+if(q.get('demo')==='toast'){setTimeout(()=>toast('服务器地址必须是 https:// 开头'),400);}
+if(q.get('theme')){localStorage.setItem('bh-theme2',q.get('theme'));applyTheme();}
+if(q.get('lang')){LANG=q.get('lang');localStorage.setItem('bh-lang',LANG);applyLang();}
+if(q.get('trans'))localStorage.setItem('bh-transport',q.get('trans'));
+if(q.get('hover')){const st=document.createElement('style');st.textContent='.tb-dot svg,.close-x svg{opacity:1!important}';document.head.appendChild(st);}
+if(q.get('scroll')){setTimeout(()=>{const b=document.getElementById('modalBody');b.scrollTop=b.scrollHeight;},900);}
+if(q.get('demo')==='empty'){session={server:'https://sr.aurorlab.com',token:'demo'};
+  const d={devices:[],accounts:[],apps:[],jobs:[]};DATA=d;renderHome(d);
+  document.getElementById('loginPage').classList.add('hidden');document.getElementById('homePage').classList.remove('hidden');}
+if(q.get('demo')==='single'){session={server:'https://test.aurorlab.com',token:'demo'};
+  const d={...DEMO,accounts:[DEMO.accounts[0]]};DATA=d;renderHome(d);
+  document.getElementById('loginPage').classList.add('hidden');document.getElementById('homePage').classList.remove('hidden');}
+if(q.get('demo')==='stack'){session={server:'https://test.aurorlab.com',token:'demo'};DATA=DEMO_FULL;STATUS=DEMO_STATUS;renderHome(DEMO);
+  document.getElementById('loginPage').classList.add('hidden');document.getElementById('homePage').classList.remove('hidden');
+  setTimeout(async()=>{await openDeviceManage('玉璋 iPad');
+    destructiveBox('撤销设备令牌','撤销后这台手机旧令牌立即失效，不能再自动续签，需重新接入生成新令牌。','/helper/api/admin/devices/dev-1/revoke-token',()=>{});
+    if(q.get('back'))setTimeout(()=>goBack(),700);},400);}
+if(q.get('demo')==='renew'){session={server:'https://test.aurorlab.com',token:'demo'};DATA=DEMO_FULL;STATUS=DEMO_STATUS;renderHome(DEMO);
+  document.getElementById('loginPage').classList.add('hidden');document.getElementById('homePage').classList.remove('hidden');
+  setTimeout(()=>renewAll(document.querySelectorAll('.quick .btn')[1]),500);}
+if(q.get('demo')==='refreshone'){session={server:'https://test.aurorlab.com',token:'demo'};DATA=DEMO;renderHome(DEMO);
+  document.getElementById('loginPage').classList.add('hidden');document.getElementById('homePage').classList.remove('hidden');
+  setTimeout(()=>refreshDevice(document.querySelector('[data-device] .refresh-icon'),'玉璋 iPad'),500);}
+if(q.get('demo')==='toastretry'){session={server:'https://test.aurorlab.com',token:'demo'};DATA=DEMO;renderHome(DEMO);document.getElementById('loginPage').classList.add('hidden');document.getElementById('homePage').classList.remove('hidden');setTimeout(()=>toast2('续签失败：连不上服务器','error',()=>{}),400);}
+if(q.get('demo')==='toastseq'){setTimeout(()=>toast2('旧提醒：刷新失败','error'),300);setTimeout(()=>toast2('新提醒：续签已提交','ok'),1100);}
+</script>
+</body>
+</html>

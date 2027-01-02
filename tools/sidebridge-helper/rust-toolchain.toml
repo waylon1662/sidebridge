@@ -1,0 +1,5 @@
+# 与 .github/workflows/helper-build.yml 同一钉版：
+# 升级 toolchain 时两处一起改，并重新生成 Cargo.lock。
+[toolchain]
+channel = "1.89.0"
+profile = "minimal"

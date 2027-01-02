@@ -1,0 +1,8 @@
+# Rust 1.89 钉版配套：无 Cargo.lock 时 cargo generate-lockfile
+# 默认（edition 2021 resolver）会选最新依赖版本，可能要求
+# 高于 1.89 的 rustc 导致 CI 生成后编译失败。fallback 让
+# 解析器优先选 rust-version <= 1.89 的依赖版本，与
+# Cargo.toml 的 rust-version = "1.89" 对齐。已有 lock 时
+# 不改解析结果，--locked 仍严格校验。
+[resolver]
+incompatible-rust-versions = "fallback"

@@ -1,0 +1,75 @@
+name: helper-release-upload
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        required: true
+        type: string
+      setup_name:
+        required: true
+        type: string
+      setup_sha256:
+        required: true
+        type: string
+      sig_b64:
+        required: true
+        type: string
+      latest_b64:
+        required: true
+        type: string
+      old_assets:
+        required: false
+        type: string
+        default: ''
+      exe_sha256:
+        required: false
+        type: string
+        default: ''
+      exe_sig_b64:
+        required: false
+        type: string
+        default: ''
+permissions:
+  contents: write
+  actions: read
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download build artifact and upload release assets
+        shell: bash
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          SETUP_NAME: ${{ inputs.setup_name }}
+          SETUP_SHA256: ${{ inputs.setup_sha256 }}
+          SIG_B64: ${{ inputs.sig_b64 }}
+          LATEST_B64: ${{ inputs.latest_b64 }}
+          OLD_ASSETS: ${{ inputs.old_assets }}
+          EXE_SHA256: ${{ inputs.exe_sha256 }}
+          EXE_SIG_B64: ${{ inputs.exe_sig_b64 }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh run download "$RUN_ID" -n bridgehelper-windows -D dist
+          ls -l dist
+          test -f "dist/$SETUP_NAME"
+          echo "$SETUP_SHA256  dist/$SETUP_NAME" | sha256sum -c -
+          printf '%s' "$SIG_B64" | base64 -d > "dist/$SETUP_NAME.sig"
+          printf '%s' "$LATEST_B64" | base64 -d > dist/latest.json
+          gh release upload helper-latest "dist/$SETUP_NAME" "dist/$SETUP_NAME.sig" --clobber
+          gh release upload helper-latest dist/latest.json --clobber
+          # 单文件版同发：0.6.30 起更新覆盖当前 exe，靠这份+签名验签
+          if [ -n "$EXE_SHA256" ]; then
+            test -f dist/BridgeHelper.exe
+            echo "$EXE_SHA256  dist/BridgeHelper.exe" | sha256sum -c -
+            printf '%s' "$EXE_SIG_B64" | base64 -d > dist/BridgeHelper.exe.sig
+            gh release upload helper-latest dist/BridgeHelper.exe dist/BridgeHelper.exe.sig --clobber
+          fi
+          for a in $OLD_ASSETS; do
+            gh release delete-asset helper-latest "$a" --yes || true
+          done
+          gh release view helper-latest --json assets --jq '.assets[] | "\(.name) \(.size)"'

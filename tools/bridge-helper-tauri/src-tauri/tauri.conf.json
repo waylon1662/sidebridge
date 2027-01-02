@@ -1,0 +1,55 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "security": {
+      "csp": null
+    },
+    "windows": [
+      {
+        "center": true,
+        "height": 860,
+        "minHeight": 720,
+        "minWidth": 1080,
+        "resizable": true,
+        "title": "签名助手 BridgeHelper",
+        "width": 1280,
+        "decorations": false,
+        "theme": "Dark",
+        "visible": false
+      }
+    ],
+    "withGlobalTauri": true
+  },
+  "build": {
+    "frontendDist": "../src"
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "createUpdaterArtifacts": true,
+    "icon": [
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  },
+  "identifier": "com.sidebridge.bridgehelper",
+  "productName": "BridgeHelper",
+  "version": "0.6.33",
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNCNkNBMTU4RUM4NUJBRUEKUldUcXVvWHNXS0ZzTzYwc243empBQTZLVE0vRlBlZ3dHOGZ5cUphWXJ4QnpHVTNSMnVaR0pmMzcK",
+      "endpoints": [
+        "https://github.com/waylon1662/sidebridge/releases/download/helper-latest/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

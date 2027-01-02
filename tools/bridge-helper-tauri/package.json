@@ -1,0 +1,7 @@
+{
+  "name": "bridge-helper-tauri",
+  "private": true,
+  "version": "0.6.8",
+  "scripts": { "tauri": "tauri" },
+  "devDependencies": { "@tauri-apps/cli": "^2" }
+}

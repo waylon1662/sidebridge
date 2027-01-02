@@ -1,0 +1,292 @@
+# Carter 2026-12-30：关闭自动构建，推送/PR 不触发 GitHub 构建（本地构建更快），保留手动触发。
+name: helper-build
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/develop' }}
+jobs:
+  test:
+    # 发布目标 Windows/macOS；Linux 由 linux job 单独测+构建
+    # （x11 后端，见 Cargo.toml 说明）。
+    # Cargo.lock 已提交仓库钉版，缺失即 fail-closed 不生成放行；
+    # 哈希经 outputs 传给其它 job 逐字节比对，防测试与构建
+    # 用的不是同一套依赖。
+    outputs:
+      lock_sha256: ${{ steps.lock.outputs.sha256 }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: tools/sidebridge-helper
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b
+      - name: Cargo.lock 校验（缺失时 CI 生成引导）
+        id: lock
+        shell: bash
+        run: |
+          if [ -f Cargo.lock ]; then
+            echo "使用仓库内 Cargo.lock，后续 --locked 严格校验"
+          else
+            echo "::error::仓库缺 tools/sidebridge-helper/Cargo.lock：依赖未钉版，拒绝生成后放行。请本地 cargo generate-lockfile 后提交 lock 再重跑"
+            exit 1
+          fi
+          lock_sha256() {
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum Cargo.lock | awk '{print $1}'
+            else
+              shasum -a 256 Cargo.lock | awk '{print $1}'
+            fi
+          }
+          echo "sha256=$(lock_sha256)" >> "$GITHUB_OUTPUT"
+      - name: Helper unit tests (gate)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked 2>&1 | tee cargo-test.log
+          # 防假绿：测试被 cfg/过滤误删时跑 0 个也退出 0，
+          # 断言实际通过数 >= 下限（增删测试同步改下限）。
+          python3 ../../scripts/ci/assert_test_counts.py cargo \
+            cargo-test.log 51
+      - name: 上传 Cargo.lock（核验产物）
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sidebridge-helper-cargo-lock
+          path: tools/sidebridge-helper/Cargo.lock
+          if-no-files-found: error
+  test-macos:
+    # macOS 同样跑单测门禁 mac 构建（此前只有 Windows 测、
+    # mac 只编译，平台相关逻辑无测试覆盖）。
+    needs: test
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: tools/sidebridge-helper
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b
+      - name: Cargo.lock 校验（与 test job 哈希比对）
+        shell: bash
+        env:
+          EXPECTED_LOCK_SHA256: ${{ needs.test.outputs.lock_sha256 }}
+        run: |
+          if [ -f Cargo.lock ]; then
+            echo "使用仓库内 Cargo.lock，后续 --locked 严格校验"
+          else
+            echo "::error::仓库缺 tools/sidebridge-helper/Cargo.lock：依赖未钉版，拒绝生成后放行。请本地 cargo generate-lockfile 后提交 lock 再重跑"
+            exit 1
+          fi
+          lock_sha256() {
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum Cargo.lock | awk '{print $1}'
+            else
+              shasum -a 256 Cargo.lock | awk '{print $1}'
+            fi
+          }
+          actual="$(lock_sha256)"
+          if [ -z "$EXPECTED_LOCK_SHA256" ] || [ "$actual" != "$EXPECTED_LOCK_SHA256" ]; then
+            echo "::error::Cargo.lock 与 test job 不一致（本 job $actual，test job $EXPECTED_LOCK_SHA256）：测试与构建依赖可能分叉，已拒绝继续。请把 test job 上传的 Cargo.lock 提交到仓库后重跑"
+            exit 1
+          fi
+          echo "Cargo.lock 哈希与 test job 一致：$actual"
+      - name: Helper unit tests (macOS gate)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked 2>&1 | tee cargo-test.log
+          # 防假绿：测试被 cfg/过滤误删时跑 0 个也退出 0，
+          # 断言实际通过数 >= 下限（增删测试同步改下限）。
+          python3 ../../scripts/ci/assert_test_counts.py cargo \
+            cargo-test.log 52
+  windows:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: tools/sidebridge-helper
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b
+      - name: Cargo.lock 校验（与 test job 哈希比对）
+        shell: bash
+        env:
+          EXPECTED_LOCK_SHA256: ${{ needs.test.outputs.lock_sha256 }}
+        run: |
+          if [ -f Cargo.lock ]; then
+            echo "使用仓库内 Cargo.lock，后续 --locked 严格校验"
+          else
+            echo "::error::仓库缺 tools/sidebridge-helper/Cargo.lock：依赖未钉版，拒绝生成后放行。请本地 cargo generate-lockfile 后提交 lock 再重跑"
+            exit 1
+          fi
+          lock_sha256() {
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum Cargo.lock | awk '{print $1}'
+            else
+              shasum -a 256 Cargo.lock | awk '{print $1}'
+            fi
+          }
+          actual="$(lock_sha256)"
+          if [ -z "$EXPECTED_LOCK_SHA256" ] || [ "$actual" != "$EXPECTED_LOCK_SHA256" ]; then
+            echo "::error::Cargo.lock 与 test job 不一致（本 job $actual，test job $EXPECTED_LOCK_SHA256）：测试与构建依赖可能分叉，已拒绝继续。请把 test job 上传的 Cargo.lock 提交到仓库后重跑"
+            exit 1
+          fi
+          echo "Cargo.lock 哈希与 test job 一致：$actual"
+      - name: Build (static CRT, single exe)
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sidebridge-helper-windows
+          path: tools/sidebridge-helper/target/x86_64-pc-windows-msvc/release/sidebridge-helper.exe
+          if-no-files-found: error
+  macos:
+    needs: [test, test-macos]
+    runs-on: macos-26-intel  # arm64 runner queue; cross-compile both archs
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: tools/sidebridge-helper
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b
+      - name: Install targets for pinned Rust 1.89
+        run: rustup target add --toolchain 1.89.0 aarch64-apple-darwin x86_64-apple-darwin
+      - name: Cargo.lock 校验（与 test job 哈希比对）
+        shell: bash
+        env:
+          EXPECTED_LOCK_SHA256: ${{ needs.test.outputs.lock_sha256 }}
+        run: |
+          if [ -f Cargo.lock ]; then
+            echo "使用仓库内 Cargo.lock，后续 --locked 严格校验"
+          else
+            echo "::error::仓库缺 tools/sidebridge-helper/Cargo.lock：依赖未钉版，拒绝生成后放行。请本地 cargo generate-lockfile 后提交 lock 再重跑"
+            exit 1
+          fi
+          lock_sha256() {
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum Cargo.lock | awk '{print $1}'
+            else
+              shasum -a 256 Cargo.lock | awk '{print $1}'
+            fi
+          }
+          actual="$(lock_sha256)"
+          if [ -z "$EXPECTED_LOCK_SHA256" ] || [ "$actual" != "$EXPECTED_LOCK_SHA256" ]; then
+            echo "::error::Cargo.lock 与 test job 不一致（本 job $actual，test job $EXPECTED_LOCK_SHA256）：测试与构建依赖可能分叉，已拒绝继续。请把 test job 上传的 Cargo.lock 提交到仓库后重跑"
+            exit 1
+          fi
+          echo "Cargo.lock 哈希与 test job 一致：$actual"
+      - name: Build universal binary
+        run: |
+          cargo build --locked --release --target aarch64-apple-darwin
+          cargo build --locked --release --target x86_64-apple-darwin
+          lipo -create \
+            target/aarch64-apple-darwin/release/sidebridge-helper \
+            target/x86_64-apple-darwin/release/sidebridge-helper \
+            -output sidebridge-helper-macos
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sidebridge-helper-macos
+          path: tools/sidebridge-helper/sidebridge-helper-macos
+          if-no-files-found: error
+
+  linux:
+    # Linux 测试+构建（x86_64，x11 后端；Wayland 原生
+    # 后端未开，Wayland 桌面走 XWayland）。非发布目标：
+    # keyring 在 Linux 是 mock，记住登录不持久化（界面已明说）。
+    # 系统库：wayland-sys/x11-dl 构建期 pkg-config 探测，
+    # winit/glutin 运行期 dlopen libX11/libxkbcommon/libEGL 等，
+    # 测试二进制加载也要这些 .so 在场，故装 dev 包（含运行库）。
+    needs: test
+    # 钉 ubuntu-24.04（glibc 2.39）：ubuntu-latest 已升到
+    # glibc 2.43，产物在 Debian 12/13、Ubuntu 24.04 上
+    # 直接报 GLIBC_2.43 not found 跑不起来（90ea579 产物
+    # 实测）。钉版后下限 2.39，下方步骤断言防再漂移。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: tools/sidebridge-helper
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b
+      - name: 安装 Linux 系统库（X11/Wayland/EGL）
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libwayland-dev libxkbcommon-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev \
+            libgl1-mesa-dev libegl1-mesa-dev
+      - name: Cargo.lock 校验（与 test job 哈希比对）
+        shell: bash
+        env:
+          EXPECTED_LOCK_SHA256: ${{ needs.test.outputs.lock_sha256 }}
+        run: |
+          if [ -f Cargo.lock ]; then
+            echo "使用仓库内 Cargo.lock，后续 --locked 严格校验"
+          else
+            echo "::error::仓库缺 tools/sidebridge-helper/Cargo.lock：依赖未钉版，拒绝生成后放行。请本地 cargo generate-lockfile 后提交 lock 再重跑"
+            exit 1
+          fi
+          lock_sha256() {
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum Cargo.lock | awk '{print $1}'
+            else
+              shasum -a 256 Cargo.lock | awk '{print $1}'
+            fi
+          }
+          actual="$(lock_sha256)"
+          if [ -z "$EXPECTED_LOCK_SHA256" ] || [ "$actual" != "$EXPECTED_LOCK_SHA256" ]; then
+            echo "::error::Cargo.lock 与 test job 不一致（本 job $actual，test job $EXPECTED_LOCK_SHA256）：测试与构建依赖可能分叉，已拒绝继续。请把 test job 上传的 Cargo.lock 提交到仓库后重跑"
+            exit 1
+          fi
+          echo "Cargo.lock 哈希与 test job 一致：$actual"
+      - name: Helper unit tests (Linux gate)
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked 2>&1 | tee cargo-test.log
+          # 防假绿：测试被 cfg/过滤误删时跑 0 个也退出 0，
+          # 断言实际通过数 >= 下限（增删测试同步改下限）。
+          python3 ../../scripts/ci/assert_test_counts.py cargo \
+            cargo-test.log 52
+      - name: Build (Linux x86_64)
+        run: |
+          cargo build --locked --release
+          # glibc 下限断言：产物最高 GLIBC_ 版本需求不得
+          # 超过 2.39（ubuntu-24.04），防 runner 升级后
+          # 产物悄悄跑不到常见发行版上。
+          python3 - <<'PY'
+          import re, subprocess, sys
+          out = subprocess.check_output(
+              ["objdump", "-T", "target/release/sidebridge-helper"],
+              text=True)
+          vers = [tuple(map(int, v.split("."))) for v in
+                  re.findall(r"GLIBC_([0-9.]+)", out)]
+          if not vers:
+              sys.exit("::error::未读到 GLIBC 版本需求，无法核对下限")
+          top = max(vers)
+          print("helper linux glibc floor:", ".".join(map(str, top)))
+          if top > (2, 39):
+              sys.exit(f"::error::glibc 下限 {top} 超过 2.39，产物兼容性回退")
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: sidebridge-helper-linux
+          path: tools/sidebridge-helper/target/release/sidebridge-helper
+          if-no-files-found: error

@@ -1,0 +1,64 @@
+[package]
+name = "sidebridge-helper"
+version = "0.6.0"
+edition = "2021"
+rust-version = "1.89"
+description = "SideBridge BridgeHelper-桥助手（电脑端）：登录服务器进主页，向导一条龙 USB 双配对上传、Apple ID 登录、注册、签名后 USB 安装并写双配对进 Documents；CLI 保留网页配对码旧用法"
+license = "MIT"
+
+[dependencies]
+# Lock to the same idevice version as the server (signbridge
+# Cargo.toml: =0.1.69) so the pairing file format matches.
+# 0.1.x has breaking changes per release; upgrade both sides together.
+idevice = { version = "=0.1.69", default-features = false, features = [
+  "usbmuxd",
+  "pair",
+  "remote_pairing",
+  "core_device_proxy",
+  "tunnel_tcp_stack",
+  "rsd",
+  "xpc",
+  "ring",
+  "afc",
+  "house_arrest",
+  "installation_proxy",
+] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# 记住登录态：管理员令牌存系统凭据库（Windows 凭据管理器 / macOS 钥匙串），
+# 不存明文密码。Linux 无对应 feature 时 keyring 用 mock，不持久化（非发布目标）。
+keyring = { version = "3", features = ["apple-native", "windows-native"] }
+anyhow = "1"
+uuid = { version = "1", features = ["v4"] }
+plist = "1"
+# IPA 校验：解析 Payload/*.app/Info.plist 的 bundleId/版本（只读中央目录）。
+zip = { version = "2", default-features = false, features = ["deflate"] }
+sha2 = "0.10"
+# 中文/IDN 域名转 punycode。
+idna = "1"
+# GUI 三步窗口（egui 轻量，中文走系统字体）
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
+
+# Linux 后端：winit 无 x11/wayland feature 时 Linux 直接
+# compile_error。不能开 eframe 的 "x11" feature——它会连带
+# 启用 egui-wgpu，把 wgpu 一整套（43 个包）拖进所有平台的
+# 构建。故只在 Linux target 直接给 winit/glutin/glutin-winit
+# 开 x11/glx，靠 feature unification 传给 eframe 内部的同名
+# 依赖，Windows/macOS 构建不受影响。只开 x11 不开 wayland：
+# wayland 会再引入 sctk 0.19/wayland-protocols-plasma/
+# xkbcommon 等一串新包，Linux 非发布目标（keyring mock
+# 不持久化），先 x11 覆盖 CI 测+构建，Wayland 桌面走
+# XWayland；要原生 Wayland 时在此加 wayland feature 并
+# 重新生成 Cargo.lock 一并提交。
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["x11"] }
+glutin = { version = "0.32", default-features = false, features = ["x11", "glx"] }
+glutin-winit = { version = "0.5", default-features = false, features = ["x11", "glx"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

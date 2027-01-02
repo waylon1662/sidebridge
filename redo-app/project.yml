@@ -1,0 +1,100 @@
+# SideBridge 手机端（重做）XcodeGen 工程定义。
+# Info.plist 由 XcodeGen 按 info.properties 生成，不手写实体文件，避免两处漂移。
+#
+# 助手身份校验（bridge-helper legacy/mod.rs verify_ipa，约 1510 行）：
+# 签名后 IPA 的 Payload/*.app/Info.plist 里，CFBundleName / CFBundleDisplayName /
+# CFBundleExecutable 任一须为 "SideBridge"（或 SideStore），且 CFBundleURLTypes
+# 的 schemes 须含 "sidebridge"（或 sidestore），否则拒绝安装与写配对。
+# 下面三处都写死 SideBridge + sidebridge scheme，不靠默认值兜底。
+#
+# bundleId 沿用旧版 com.SideStore.SideStore（Nolan 2027-01-02 定真覆盖）：
+# 签名后与旧版同为 com.SideStore.SideStore.<TEAM>，快捷安装直接覆盖旧版、
+# 保 Documents 与名额；名称仍 SideBridge、scheme 仍 sidebridge。
+#
+# 配对文件（助手 HouseArrest vend_documents 写进 Documents）：
+#   PairingFile_Lockdown.plist / PairingFile_RemoteRP.plist
+# vend_documents 要求 UIFileSharingEnabled=true（旧 fork 同样开着），
+# 同时让「文件」App / Finder 能手动放配对文件进去。
+#
+# entitlements：最小版不设 CODE_SIGN_ENTITLEMENTS。
+# 旧 fork 只有 aps-environment / increased-memory 等 + App Groups，
+# 没有 VPN / 网络扩展 entitlement（回环靠外部 LocalDevVPN，minimuxer 未内嵌）。
+# 本版无扩展、无小组件，App Groups 用不上；加了反而可能让服务端免费签名失败。
+# 若以后内嵌 packet-tunnel 回环，再加 networkextension + personal-vpn（需付费账号能力）。
+name: SideBridge
+options:
+  bundleIdPrefix: com.sidebridge
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  SideBridge:
+    type: application
+    platform: iOS
+    sources:
+      - path: SideBridgeApp
+        excludes:
+          # XcodeGen 生成的 Info.plist 不当资源拷进包
+          - "Info.plist"
+    info:
+      path: SideBridgeApp/Info.plist
+      properties:
+        CFBundleName: SideBridge
+        CFBundleDisplayName: SideBridge
+        CFBundleDevelopmentRegion: zh-Hans
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: com.SideStore.SideStore
+            CFBundleURLSchemes: [sidebridge]
+        # 文件共享：助手 vend_documents 写双配对 + 手动导入都靠它
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        # 打开 IPA / 配对文件时能选 SideBridge（文件落 Documents/Inbox）
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: iOS App
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.apple.itunes.ipa]
+          - CFBundleTypeName: Mobile Device Pairing
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [org.sidebridge.mobiledevicepairing]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: org.sidebridge.mobiledevicepairing
+            UTTypeDescription: Mobile Device Pairing
+            UTTypeConformsTo: [com.apple.plist]
+            UTTypeTagSpecification:
+              public.filename-extension: [mobiledevicepairing, mobiledevicepair]
+        UILaunchStoryboardName: ""
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        LSRequiresIPhoneOS: true
+        UIRequiredDeviceCapabilities: [arm64]
+        ITSAppUsesNonExemptEncryption: false
+        NSLocalNetworkUsageDescription: 连接本机安装服务续签应用
+        NSBonjourServices: [_remotepairing._tcp, _apple-mobdev2._tcp]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.SideStore.SideStore
+        PRODUCT_NAME: SideBridge
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.9"
+        TARGETED_DEVICE_FAMILY: "1,2"
+schemes:
+  SideBridge:
+    build:
+      targets:
+        SideBridge: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+    profile:
+      config: Release
+    analyze:
+      config: Debug

@@ -1,0 +1,143 @@
+# SideBridge 手机端（重做）无签名 IPA 构建。
+# 放置位置：仓库 .github/workflows/redo-app-build.yml，
+# 前提是 redo-app/ 在仓库根目录下（若 redo-app 单独成仓，把 env.REDO_DIR 改成 "."）。
+#
+# 产物：SideBridge-redo.ipa（Payload/SideBridge.app 的 zip，无签名）。
+# 无签名包不能直接装机，也过不了助手 verify_ipa（缺 embedded.mobileprovision
+# 与 _CodeSignature/CodeResources）；须先经 SignBridge 服务端签名，
+# 签后包才可由助手安装并写双配对。身份标记（CFBundleName=SideBridge、
+# scheme=sidebridge）构建时在此校验，防签完才发现被助手拒。
+#
+# 发布：手动触发时勾 publish_nightly_redo，才上传到 nightly-redo release
+# （资产名 SideBridge-redo.ipa，--clobber 覆盖同名资产）；
+# 不碰旧 nightly release。按仓库规矩不做 push/PR 自动构建。
+name: SideBridge Redo Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_nightly_redo:
+        description: "发布到 nightly-redo release（资产 SideBridge-redo.ipa）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: redo-app-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    permissions:
+      # 仅发布 nightly-redo release 时需要写；不勾选则不会用到
+      contents: write
+    env:
+      REDO_DIR: redo-app
+      IPA_NAME: SideBridge-redo.ipa
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.42.0/xcodegen.zip
+          unzip -q /tmp/xcodegen.zip -d /tmp/xcodegen
+          echo "/tmp/xcodegen/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: Generate Xcode project
+        run: |
+          set -euo pipefail
+          cd "$REDO_DIR"
+          xcodegen generate --spec project.yml
+          xcodebuild -list -project SideBridge.xcodeproj
+
+      - name: Build unsigned (Release, iphoneos)
+        run: |
+          set -euo pipefail
+          xcodebuild \
+            -project "$REDO_DIR/SideBridge.xcodeproj" \
+            -scheme SideBridge \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$REDO_DIR/build/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            build
+
+      - name: Verify app identity (helper verify_ipa markers)
+        run: |
+          set -euo pipefail
+          APP="$REDO_DIR/build/DerivedData/Build/Products/Release-iphoneos/SideBridge.app"
+          test -d "$APP"
+          PB=/usr/libexec/PlistBuddy
+          for key in CFBundleName CFBundleDisplayName CFBundleExecutable; do
+            value=$("$PB" -c "Print :$key" "$APP/Info.plist")
+            echo "$key=$value"
+            test "$value" = "SideBridge"
+          done
+          scheme=$("$PB" -c "Print :CFBundleURLTypes:0:CFBundleURLSchemes:0" "$APP/Info.plist")
+          echo "CFBundleURLSchemes[0]=$scheme"
+          test "$scheme" = "sidebridge"
+          # 真覆盖旧版：bundle 必须沿用 com.SideStore.SideStore（Nolan 2027-01-02 定）
+          bundle_id=$("$PB" -c "Print :CFBundleIdentifier" "$APP/Info.plist")
+          echo "CFBundleIdentifier=$bundle_id"
+          test "$bundle_id" = "com.SideStore.SideStore"
+          url_name=$("$PB" -c "Print :CFBundleURLTypes:0:CFBundleURLName" "$APP/Info.plist")
+          echo "CFBundleURLName=$url_name"
+          test "$url_name" = "com.SideStore.SideStore"
+          sharing=$("$PB" -c "Print :UIFileSharingEnabled" "$APP/Info.plist")
+          echo "UIFileSharingEnabled=$sharing"
+          test "$sharing" = "true"
+          test -f "$APP/Assets.car"
+          ls "$APP"/AppIcon*.png
+          file "$APP/SideBridge"
+          archs=$(lipo -archs "$APP/SideBridge")
+          echo "archs: $archs"
+          case " $archs " in *" arm64 "*) ;; *) echo "arm64 slice missing" >&2; exit 1;; esac
+
+      - name: Package unsigned IPA (Payload zip)
+        run: |
+          set -euo pipefail
+          APP="$REDO_DIR/build/DerivedData/Build/Products/Release-iphoneos/SideBridge.app"
+          rm -rf "$REDO_DIR/build/Payload" "$REDO_DIR/build/$IPA_NAME" "$REDO_DIR/build/$IPA_NAME.sha256"
+          mkdir -p "$REDO_DIR/build/Payload"
+          cp -R "$APP" "$REDO_DIR/build/Payload/"
+          (cd "$REDO_DIR/build" && zip -qry "$IPA_NAME" Payload)
+          unzip -l "$REDO_DIR/build/$IPA_NAME" | grep -q "Payload/SideBridge.app/Info.plist"
+          (cd "$REDO_DIR/build" && shasum -a 256 "$IPA_NAME" | tee "$IPA_NAME.sha256")
+          ls -lh "$REDO_DIR/build/$IPA_NAME"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SideBridge-redo-ipa
+          path: |
+            ${{ env.REDO_DIR }}/build/${{ env.IPA_NAME }}
+            ${{ env.REDO_DIR }}/build/${{ env.IPA_NAME }}.sha256
+          if-no-files-found: error
+
+      - name: Publish to nightly-redo release
+        if: inputs.publish_nightly_redo
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          NOTES="SideBridge 重做最小版无签名 IPA（须经 SignBridge 服务端签名后由助手安装）。commit ${{ github.sha }}，run ${{ github.run_number }}。"
+          if ! gh release view nightly-redo >/dev/null 2>&1; then
+            gh release create nightly-redo --prerelease \
+              --title "SideBridge 重做 nightly" --notes "$NOTES"
+          else
+            gh release edit nightly-redo --notes "$NOTES"
+          fi
+          gh release upload nightly-redo "$REDO_DIR/build/$IPA_NAME" --clobber
+          gh release view nightly-redo --json assets --jq '.assets[].name'
