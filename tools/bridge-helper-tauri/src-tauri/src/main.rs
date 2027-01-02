@@ -1289,7 +1289,8 @@ async fn poll_sign_and_usb(
     // 不假装注入成功（签发后写失败时旧令牌已失效，重跑快捷
     // 安装会重新签发补写）。
     emit_install(app, "install", Some(99.0), None, None, "注入配对文件到 SideBridge…");
-    let injected = Box::pin(legacy::inject_pairing_after_install(udid, &bundle_id)).await
+    let (injected, wifi_warning) =
+        Box::pin(legacy::inject_pairing_after_install(udid, &bundle_id)).await
         .map_err(|e| legacy::log_redact::redact_text(&format!("{e:#}")))?;
     if injected {
         emit_install(app, "install", Some(99.0), None, None, "注入设备令牌到 SideBridge…");
@@ -1314,13 +1315,22 @@ async fn poll_sign_and_usb(
                  旧令牌已失效，请保持数据线连接，重新点快捷安装重新签发补写",
                 legacy::log_redact::redact_text(&format!("{e:#}"))))?;
     }
-    emit_install(app, "install", Some(100.0), None, None,
-        if injected { "USB 安装完成，配对和令牌已注入" } else { "USB 安装完成" });
+    // Wi-Fi 开关警告进安装完成文案与返回 message：只进日志
+    // 用户看不到，等于没告知（开关没开直连会被设备掐）。
+    let done_msg = match (&wifi_warning, injected) {
+        (Some(w), _) => format!("USB 安装完成，配对和令牌已注入；{w}"),
+        (None, true) =>
+            "USB 安装完成，配对和令牌已注入，Wi-Fi 连接已打开并回读确认".into(),
+        (None, false) => "USB 安装完成".into(),
+    };
+    emit_install(app, "install", Some(100.0), None, None, &done_msg);
     let sync = admin_post(&server, token,
         &format!("/helper/api/admin/devices/{id}/sync"), None, 180).await;
     Ok(json!({
         "ok": true, "jobId": job_id, "displayName": display_name,
-        "message": if sync.is_ok() || writeback_ok {
+        "message": if let Some(w) = &wifi_warning {
+            format!("已通过 USB 安装 {display_name}，但{w}")
+        } else if sync.is_ok() || writeback_ok {
             format!("已通过 USB 安装 {display_name}，设备记录已同步")
         } else {
             format!("已通过 USB 安装 {display_name}（设备记录同步失败，稍后点刷新）")

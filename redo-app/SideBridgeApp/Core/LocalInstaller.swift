@@ -15,7 +15,8 @@ import Foundation
 // 冲突；回环模式要求外部回环服务（如 LocalDevVPN +
 // minimuxer）已在听 49152，没人听如实报错不假成功。
 // 两条通道均未经真机验证（2027-01-02），失败抛中文错误，
-// 上层可回退服务器安装。
+// 上层如实报失败、不回退服务器重试（Nolan 2027-01-02 定：
+// 去掉服务器重试，本地失败就是失败）。
 
 enum LocalInstallChannel: String {
     case direct
@@ -95,6 +96,23 @@ final class LocalInstaller {
             channel: channel, muxDeviceID: muxDeviceID, port: 62078)
         defer { lockdown.close() }
         let sessionID = try startSession(socket: lockdown, record: record)
+        // 网络 lockdown（直连/回环都算）必须持 heartbeat：
+        // 设备靠 com.apple.mobile.heartbeat 的 Marco/Polo 判断
+        // 主机还在，不答会在数秒内掐掉已启动的服务（AFC/安装
+        // 代理的 TLS 读取 -9806，且不在握手阶段）。pymobiledevice3
+        // 网络客户端从第一个服务起后台答心跳，idevice 文档亦
+        // 明说无心跳设备会关服务连接。此前本文件完全没心跳。
+        // 心跳须活到 AFC/安装代理都关掉之后：defer 后进先出，
+        // 本 defer 注册在 afc/proxy 的 defer 之前，天然最后停。
+        let heartbeatService = try startService(
+            socket: lockdown, name: "com.apple.mobile.heartbeat",
+            sessionID: sessionID)
+        let heartbeatSocket = try openServiceSocket(
+            channel: channel, muxDeviceID: muxDeviceID,
+            service: heartbeatService, record: record)
+        let heartbeat = HeartbeatClient(socket: heartbeatSocket)
+        heartbeat.start()
+        defer { heartbeat.stop() }
         let afcService = try startService(
             socket: lockdown, name: "com.apple.afc", sessionID: sessionID)
         let proxyService = try startService(
@@ -108,13 +126,23 @@ final class LocalInstaller {
         let afc = AFCClient(socket: afcSocket)
         let stagingName = "sidebridge-\(UUID().uuidString).ipa"
         let stagingPath = "PublicStaging/\(stagingName)"
-        try afc.makeDir("PublicStaging")
+        do {
+            try afc.makeDir("PublicStaging")
+        } catch {
+            throw TransportError.protocolError(
+                "AFC 建目录阶段失败：\(error.localizedDescription)")
+        }
         onProgress(.init(stageText: "正在传到手机（\(channel.displayName)）", fraction: 0.05))
-        try afc.upload(fileURL: ipaURL, size: size, to: stagingPath) { sent in
-            let fraction = 0.05 + 0.65 * Double(sent) / Double(max(size, 1))
-            onProgress(.init(
-                stageText: "正在传到手机（\(channel.displayName)）",
-                fraction: min(fraction, 0.7)))
+        do {
+            try afc.upload(fileURL: ipaURL, size: size, to: stagingPath) { sent in
+                let fraction = 0.05 + 0.65 * Double(sent) / Double(max(size, 1))
+                onProgress(.init(
+                    stageText: "正在传到手机（\(channel.displayName)）",
+                    fraction: min(fraction, 0.7)))
+            }
+        } catch {
+            throw TransportError.protocolError(
+                "AFC 上传阶段失败：\(error.localizedDescription)")
         }
 
         let proxySocket = try openServiceSocket(
@@ -130,7 +158,8 @@ final class LocalInstaller {
             }
         } catch {
             try? afc.remove(path: stagingPath)
-            throw error
+            throw TransportError.protocolError(
+                "installation_proxy 安装阶段失败：\(error.localizedDescription)")
         }
         try? afc.remove(path: stagingPath)
         onProgress(.init(stageText: "安装完成（\(channel.displayName)）", fraction: 1))
@@ -284,6 +313,55 @@ final class LocalInstaller {
                 return
             }
         }
+    }
+}
+
+// MARK: - heartbeat（网络 lockdown 保活）
+
+/// 后台线程答 Marco/Polo：设备发 {"Command":"Marco","Interval":N}，
+/// 回 {"Command":"Polo"}（与 idevice send_polo 一致，只有
+/// Command 字段、不带 Label）。收到 SleepyTime 说明设备要睡，
+/// 停答退出，主流程的服务读写会自己报阶段错误，不在这里假装。
+/// stop 先 shutdown 唤醒阻塞读、等线程退出再 close，
+/// 避免 SSLClose 与 SSLRead 并发。
+private final class HeartbeatClient {
+    private let socket: RawSocket
+    private let finished = DispatchSemaphore(value: 0)
+    private var thread: Thread?
+
+    init(socket: RawSocket) {
+        self.socket = socket
+        // Interval 一般 10 秒上下，给足余量；超时就退出。
+        socket.setTimeout(seconds: 70)
+    }
+
+    func start() {
+        let thread = Thread { [self] in
+            defer { finished.signal() }
+            while true {
+                do {
+                    let message = try LockdownFrame.receive(over: socket)
+                    if (message["Command"] as? String) == "SleepyTime" {
+                        return
+                    }
+                    try LockdownFrame.send(
+                        ["Command": "Polo"], over: socket)
+                } catch {
+                    return
+                }
+            }
+        }
+        thread.name = "com.sidebridge.app.lockdown.heartbeat"
+        self.thread = thread
+        thread.start()
+    }
+
+    func stop() {
+        socket.cancel()
+        if thread != nil {
+            _ = finished.wait(timeout: .now() + 5)
+        }
+        socket.close()
     }
 }
 

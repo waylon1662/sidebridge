@@ -1345,14 +1345,29 @@ pub async fn wait_download_install(
             install_ipa_usb(&pairing.udid, &ipa_path, &info)).await?;
         report_stage(0.98, Some(1.0), "安装完成，写入双配对到 SideBridge…".into());
         write_pairing_to_documents(pairing, &signed.bundle_id).await?;
-        Ok::<(), anyhow::Error>(())
+        // 直连前提与快捷/本地路径一致：向导此前根本没开
+        // Wi-Fi 显示开关，装完直连仍被设备掐。失败警告带回
+        // 最终完成文案，不只进日志（用户看不到日志不算告知）。
+        let wifi_warning = match enable_wifi_connections(
+            &pairing.udid, &pairing.lockdown).await {
+            Ok(summary) => { report(summary); None }
+            Err(e) => {
+                let warning = format!(
+                    "打开设备 Wi-Fi 连接没成（{e:#}）；直连前请在 Apple Devices 里勾选「在 Wi-Fi 上显示此 iPhone」");
+                report(warning.clone());
+                Some(warning)
+            }
+        };
+        Ok::<Option<String>, anyhow::Error>(wifi_warning)
     }.await;
     let _ = std::fs::remove_file(&ipa_path);
-    result?;
+    let wifi_warning = result?;
+    let wifi_suffix = wifi_warning
+        .map(|w| format!("注意：{w}。")).unwrap_or_default();
     if pairing.lockdown_upload_failed {
-        report_pct(1.0, "安装完成（降级：手机里双配对齐全，但服务器缺 lockdown 直连份。用直连前请在图形向导登录管理员重新上传；提示已知设备恢复时确认后旧设备令牌会被撤销）。");
+        report_pct(1.0, &format!("安装完成（降级：手机里双配对齐全，但服务器缺 lockdown 直连份。用直连前请在图形向导登录管理员重新上传；提示已知设备恢复时确认后旧设备令牌会被撤销）。{wifi_suffix}"));
     } else {
-        report_pct(1.0, "全部完成：打开手机上的 SideBridge 即可使用（直连 + 回环双留）。");
+        report_pct(1.0, &format!("全部完成：打开手机上的 SideBridge 即可使用（直连 + 回环双留）。{wifi_suffix}"));
     }
     Ok(())
 }
@@ -2770,10 +2785,17 @@ pub async fn install_signed_ipa_usb(udid: &str, ipa_path: &std::path::Path) -> R
 /// 打开 SB 不再选配对文件。配对取本机已有：lockdown 用
 /// usbmuxd 记录/电脑配对文件，RPPairing 用本机缓存；缺任一份
 /// 明说缺哪份，不假装注入成功。非 SB 应用直接跳过。
-pub async fn inject_pairing_after_install(udid: &str, bundle_id: &str) -> Result<bool> {
+/// 返回 (是否注入, Wi-Fi 开关警告)。警告必须进安装结果文案：
+/// report 只进 GUI 日志/进度，快捷安装的 progress sink 在注入前
+/// 已清掉，用户在安装流程里根本看不到开关失败（0.6.37/0.6.38
+/// 自动开没生效且无任何提示，Nolan 在 Apple Devices 里确认
+/// 「接入 Wi-Fi 时显示此 iPhone」未勾选）。
+pub async fn inject_pairing_after_install(
+    udid: &str, bundle_id: &str,
+) -> Result<(bool, Option<String>)> {
     let lower = bundle_id.to_ascii_lowercase();
     if !lower.contains("sidestore") && !lower.contains("sidebridge") {
-        return Ok(false);
+        return Ok((false, None));
     }
     let mut usbmuxd = connect_usbmuxd().await?;
     let lockdown = match usbmuxd.get_pair_record(udid).await {
@@ -2801,18 +2823,46 @@ pub async fn inject_pairing_after_install(udid: &str, bundle_id: &str) -> Result
     // 直连前提：设备须允许 Wi-Fi 连接（EnableWifiConnections，
     // 即 Finder/Apple Devices 的「在 Wi-Fi 上显示此 iPhone」）。
     // 没开时手机直连 lockdownd 会话会被断开（TLS 读取 -9806），
-    // 上游直连工具都要求先开。USB 会话里直接打开，失败只警告
-    // 不挡注入（用户也可在 Apple Devices 里手动勾选）。
-    match enable_wifi_connections(udid, &pairing.lockdown).await {
-        Ok(()) => report(format!("已打开设备 Wi-Fi 连接（直连前提）")),
-        Err(e) => report(format!(
-            "打开设备 Wi-Fi 连接没成（{e:#}）；直连前请在 Apple Devices 里勾选「在 Wi-Fi 上显示此 iPhone」")),
-    }
-    Ok(true)
+    // 上游直连工具都要求先开。USB 会话里直接打开并回读确认，
+    // 失败警告带回安装结果（不挡注入，用户可手动勾选）。
+    let wifi_warning = match enable_wifi_connections(udid, &pairing.lockdown).await {
+        Ok(summary) => { report(summary); None }
+        Err(e) => {
+            let warning = format!(
+                "打开设备 Wi-Fi 连接没成（{e:#}）；直连前请在 Apple Devices 里勾选「在 Wi-Fi 上显示此 iPhone」");
+            report(warning.clone());
+            Some(warning)
+        }
+    };
+    Ok((true, wifi_warning))
 }
 
-/// USB lockdown 会话里打开 EnableWifiConnections。
-async fn enable_wifi_connections(udid: &str, lockdown_bytes: &[u8]) -> Result<()> {
+/// USB lockdown 已配对加密会话里打开 Wi-Fi 显示开关两键：
+/// EnableWifiConnections（Apple Devices「在 Wi-Fi 上显示此
+/// iPhone」）+ EnableWifiDebugging（Xcode Connect via network），
+/// 无线发现可能两键都须为 true，只开一键不够。
+///
+/// 为什么不用 idevice 的 set_value：锁定版 idevice 0.1.69
+/// lockdown.rs 的 set_value 发完请求后 `read_plist().await?`
+/// 丢弃响应字典恒返回 Ok，自身不看 Error 字段；它靠
+/// read_plist 内部查 Error 才把拒绝变成 Err，拒绝原因只剩
+/// 上游映射后的错误类型、原始 Error/ErrorDescription 拿不到，
+/// 更没有写后回读——设备回了成功却没应用（或应用了另一键）
+/// 时就是假成功。0.6.37/0.6.38 实证：报已打开、Apple Devices
+/// 里仍未勾选。故这里自己组 SetValue 帧、自己解析响应查
+/// Error 并把拒绝原因原文带出；写前读当前值进日志，写后
+/// 回读两键都为 true 才报成功，任一不成立明说哪键、实际
+/// 值多少。写入立即生效不用重启（pymobiledevice3 同口径）。
+async fn enable_wifi_connections(udid: &str, lockdown_bytes: &[u8]) -> Result<String> {
+    with_device_timeout(60, "打开设备 Wi-Fi 连接",
+        enable_wifi_connections_inner(udid, lockdown_bytes)).await
+}
+
+async fn enable_wifi_connections_inner(
+    udid: &str, lockdown_bytes: &[u8],
+) -> Result<String> {
+    const DOMAIN: &str = "com.apple.mobile.wireless_lockdown";
+    const KEYS: [&str; 2] = ["EnableWifiConnections", "EnableWifiDebugging"];
     let record = idevice::pairing_file::PairingFile::from_bytes(lockdown_bytes)
         .map_err(|_| anyhow!("lockdown 配对解析失败"))?;
     let mut usbmuxd = connect_usbmuxd().await?;
@@ -2820,14 +2870,145 @@ async fn enable_wifi_connections(udid: &str, lockdown_bytes: &[u8]) -> Result<()
     let provider = provider_for(&device)?;
     let mut lockdown = LockdownClient::connect(&provider).await
         .map_err(|e| anyhow!("连接 lockdown 失败：{e:?}"))?;
+    // 已配对 StartSession 加密会话里写：未配对/明文会话设备
+    // 会拒绝 SetValue，这一步失败直接明说，不往下假装写。
     lockdown.start_session(&record).await
-        .map_err(|e| anyhow!("lockdown 会话失败：{e:?}"))?;
-    lockdown.set_value(
-        "EnableWifiConnections",
-        plist::Value::Boolean(true),
-        Some("com.apple.mobile.wireless_lockdown"),
-    ).await.map_err(|e| anyhow!("写入 EnableWifiConnections 失败：{e:?}"))?;
+        .map_err(|e| anyhow!("lockdown 会话失败（配对可能已失效）：{e:?}"))?;
+    let mut summary = Vec::new();
+    for key in KEYS {
+        // 写前读当前值：日志留证据，区分「本来就开着」与
+        // 「这次写开的」；读不到（键不存在回 Error）不挡写，
+        // 但原因进日志，不静默。
+        match lockdown.get_value(Some(key), Some(DOMAIN)).await {
+            Ok(v) => report(format!("Wi-Fi 开关 {key} 当前值：{v:?}")),
+            Err(e) => report(format!(
+                "Wi-Fi 开关 {key} 当前值读不到（{e:?}），继续尝试写入")),
+        }
+        lockdown_set_value_checked(&mut lockdown, key, DOMAIN).await?;
+        // 写后回读：回读不是 true 就不算成功，哪怕 SetValue
+        // 响应没带 Error（假成功正是这么来的）。
+        let readback = lockdown.get_value(Some(key), Some(DOMAIN)).await
+            .map_err(|e| anyhow!("回读 {key} 失败：{e:?}"))?;
+        if readback.as_boolean() != Some(true) {
+            return Err(anyhow!(
+                "{key} 写后回读不是 true（实际 {readback:?}），设备没应用这个开关"));
+        }
+        summary.push(format!("{key} 已打开并回读确认"));
+    }
+    Ok(format!("设备 Wi-Fi 连接已打开（{}，直连前提）", summary.join("；")))
+}
+
+/// 自己组 lockdown SetValue 帧并检查响应 Error 字段。
+/// 帧格式与 idevice send_plist 一致：4 字节大端长度 +
+/// XML plist 字典；Label 任意字符串。响应 Error 可能是
+/// 字符串或整数（配 ErrorString/ErrorDescription），
+/// 拒绝原因原文带进错误，日志与界面都能看到。
+async fn lockdown_set_value_checked(
+    lockdown: &mut LockdownClient, key: &str, domain: &str,
+) -> Result<()> {
+    use tokio::io::AsyncReadExt;
+    let mut dict = plist::Dictionary::new();
+    dict.insert("Label".into(), plist::Value::String(HOST_NAME.into()));
+    dict.insert("Request".into(), plist::Value::String("SetValue".into()));
+    dict.insert("Key".into(), plist::Value::String(key.into()));
+    dict.insert("Value".into(), plist::Value::Boolean(true));
+    dict.insert("Domain".into(), plist::Value::String(domain.into()));
+    let mut body = Vec::new();
+    plist::Value::Dictionary(dict).to_writer_xml(&mut body)
+        .map_err(|e| anyhow!("组 SetValue 请求失败：{e}"))?;
+    let socket = lockdown.get_socket()
+        .ok_or_else(|| anyhow!("lockdown 连接已断开，没法写 {key}"))?;
+    socket.write_all(&(body.len() as u32).to_be_bytes()).await
+        .map_err(|e| anyhow!("写 {key} 请求发送失败：{e}"))?;
+    socket.write_all(&body).await
+        .map_err(|e| anyhow!("写 {key} 请求发送失败：{e}"))?;
+    socket.flush().await
+        .map_err(|e| anyhow!("写 {key} 请求发送失败：{e}"))?;
+    let mut header = [0u8; 4];
+    socket.read_exact(&mut header).await
+        .map_err(|e| anyhow!("写 {key} 后读设备响应失败：{e}"))?;
+    let len = u32::from_be_bytes(header) as usize;
+    if len == 0 || len > 16 * 1024 * 1024 {
+        return Err(anyhow!("写 {key} 后设备响应长度异常（{len}）"));
+    }
+    let mut response = vec![0u8; len];
+    socket.read_exact(&mut response).await
+        .map_err(|e| anyhow!("写 {key} 后读设备响应失败：{e}"))?;
+    check_set_value_response(&response, key)
+}
+
+/// 解析 SetValue 响应：带 Error 即设备拒绝，原因原文上抛；
+/// 不是 plist 字典同样明说，不当成功。
+fn check_set_value_response(response: &[u8], key: &str) -> Result<()> {
+    let value = plist::Value::from_reader(std::io::Cursor::new(response))
+        .map_err(|e| anyhow!("写 {key} 后设备响应不是 plist：{e}"))?;
+    let dict = value.as_dictionary()
+        .ok_or_else(|| anyhow!("写 {key} 后设备响应不是字典"))?;
+    if let Some(error) = dict.get("Error") {
+        let reason = match error {
+            plist::Value::String(s) => s.clone(),
+            plist::Value::Integer(i) => dict.get("ErrorString")
+                .and_then(|v| v.as_string()).map(str::to_string)
+                .unwrap_or_else(|| i.to_string()),
+            other => format!("{other:?}"),
+        };
+        let detail = dict.get("ErrorDescription")
+            .and_then(|v| v.as_string())
+            .map(|d| format!("（{d}）")).unwrap_or_default();
+        return Err(anyhow!("设备拒绝写入 {key}：{reason}{detail}"));
+    }
     Ok(())
+}
+
+#[cfg(test)]
+mod wifi_switch_tests {
+    use super::check_set_value_response;
+
+    fn plist_bytes(pairs: &[(&str, plist::Value)]) -> Vec<u8> {
+        let mut dict = plist::Dictionary::new();
+        for (k, v) in pairs {
+            dict.insert(k.to_string(), v.clone());
+        }
+        let mut buf = Vec::new();
+        plist::Value::Dictionary(dict).to_writer_xml(&mut buf).unwrap();
+        buf
+    }
+
+    #[test]
+    fn set_value_success_response_passes() {
+        let bytes = plist_bytes(&[(
+            "Request", plist::Value::String("SetValue".into()))]);
+        assert!(check_set_value_response(&bytes, "EnableWifiConnections").is_ok());
+    }
+
+    #[test]
+    fn set_value_string_error_is_reported_with_reason() {
+        let bytes = plist_bytes(&[
+            ("Error", plist::Value::String("InvalidDomain".into())),
+            ("ErrorDescription",
+             plist::Value::String("domain not allowed".into())),
+        ]);
+        let err = check_set_value_response(&bytes, "EnableWifiConnections")
+            .unwrap_err().to_string();
+        assert!(err.contains("InvalidDomain"), "{err}");
+        assert!(err.contains("domain not allowed"), "{err}");
+    }
+
+    #[test]
+    fn set_value_integer_error_uses_error_string() {
+        let bytes = plist_bytes(&[
+            ("Error", plist::Value::Integer(plist::Integer::from(2))),
+            ("ErrorString", plist::Value::String("MissingValue".into())),
+        ]);
+        let err = check_set_value_response(&bytes, "EnableWifiDebugging")
+            .unwrap_err().to_string();
+        assert!(err.contains("MissingValue"), "{err}");
+    }
+
+    #[test]
+    fn set_value_garbage_response_is_not_success() {
+        assert!(check_set_value_response(b"not a plist", "EnableWifiConnections").is_err());
+    }
 }
 
 /// 快捷/本地装 SideBridge 后注入设备配置（服务器地址+设备令牌+
