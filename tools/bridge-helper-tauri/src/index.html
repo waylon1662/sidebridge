@@ -470,7 +470,7 @@
 <!-- 首页 -->
 <div class="app hidden" id="homePage">
   <div class="topbar">
-    <div class="glass brand"><img class="logo-img" src="app-icon.png" alt="签名助手图标"><div><b data-i18n="appName">签名助手</b><span id="brandVer">BridgeHelper · v0.6.33</span></div></div>
+    <div class="glass brand"><img class="logo-img" src="app-icon.png" alt="签名助手图标"><div><b data-i18n="appName">签名助手</b><span id="brandVer">BridgeHelper · v0.6.34</span></div></div>
     <div class="glass top-mid"><button class="usb-pill" id="usbPill" onclick="usbPillClick()" title="USB 发现设备">
       <span class="dot"></span><svg class="ic" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg><span id="usbText">未发现 USB 设备 · 插线自动显示</span></button></div>
     <div class="glass top-right">
@@ -535,7 +535,7 @@
 <script>
 const invoke = window.__TAURI__?.core?.invoke;
 // 界面版本号跟随程序本体（Tauri 配置），不写死，免得跟检查更新对不上；浏览器演示用兜底值
-let APP_VER='0.6.33';
+let APP_VER='0.6.34';
 // 禁网页痕迹（Nolan 2027-01-02）：右键菜单/拖拽全禁，输入框保留右键与选中
 const _isEditable=t=>t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.isContentEditable);
 document.addEventListener('contextmenu',e=>{if(!_isEditable(e.target))e.preventDefault();},true);
@@ -603,14 +603,15 @@ function renderHome(data){DATA=data;
   const h=new Date().getHours();
   document.getElementById('greeting').textContent=(h<12?t('morning'):h<18?t('afternoon'):t('evening'))+(LANG==='zh'?'，':', ')+'Nolan';
 }
-// 首页证书数补拉：overview 只带缓存，打开/刷新后拉 status 查苹果真值更新那一行；
+// 首页证书数补拉：overview 只带缓存，打开/刷新后接证书管理接口
+// 查苹果真值更新那一行（与管理弹窗同一接口、同一口径）；
 // 查不到（门户忙/超时）隔几秒重试几次，不横杠到底。
 let _certRetry=0;
 async function refreshCertCount(){
   if(!invoke||!session.token||session.token==='demo')return;
   try{
-    const st=await api('GET','/helper/api/status');
-    if(st&&st.certCount!=null){STATUS=st;_certRetry=0;
+    const st=await api('GET','/helper/api/admin/certificates');
+    if(st&&st.certCount!=null){STATUS={...(STATUS||{}),certCount:st.certCount,certLimit:st.certLimit};_certRetry=0;
       const el=document.getElementById('certCount');
       if(el)el.textContent=(LANG==='zh'?'证书 ':'Certificates ')+st.certCount+' / '+(st.certLimit??'—');
       return;}
@@ -1517,8 +1518,6 @@ async function openCerts(state){
     if(invoke){try{certResp=await api('GET','/helper/api/admin/certificates');
       certs=Array.isArray(certResp)?certResp:(certResp.certificates||null);}catch(e){certs=null;}}
     if(!certs){certs=STATUS?.certificates||DATA.certificates||null;}
-    const c=certResp?.certCount??certs?.length??STATUS?.certCount??'?';
-    const l=certResp?.certLimit??STATUS?.certLimit??3;
     const appleId=certResp?.appleId||'';
     const certRows=(certs||[]).map(x=>{
       const serial=x.serialNumber||x.serial||'';
@@ -1527,7 +1526,7 @@ async function openCerts(state){
       <b>${esc(x.name||appleId||'证书')}${own?' · 本服务器在用':x.machineName?' · '+esc(x.machineName):''}</b>
       <span>${serial?'序列号 '+esc(serial):'序列号未提供'}${x.expiresAt?' · 到期 '+fmtTime(x.expiresAt):''}${x.status?' · '+esc(x.status):''}</span></div>
       ${serial?`<button class="btn" onclick="deleteCert('${esc(serial)}',${own})">删除证书</button>`:''}</div>`;}).join('');
-    bodyEl().innerHTML=`<div class="row"><div class="row-main"><b>证书 ${c} / ${l}</b><span>${certs?'删掉一张能腾出名额；用它签的应用会打不开，要重新签名。':'服务器只提供数量，单张证书明细暂无接口，不编数据。'}</span></div></div>`
+    bodyEl().innerHTML=`<div class="row"><div class="row-main"><span>${certs?'删掉一张能腾出名额；用它签的应用会打不开，要重新签名。':'服务器只提供数量，单张证书明细暂无接口，不编数据。'}</span></div></div>`
     +certRows
     +(certs?'':(DATA.accounts||[]).map(a=>`<div class="row"><div class="row-main"><b>${esc(a.appleId)}</b><span>${esc(a.teamName||'')} · ${a.appCount??0} 个应用</span></div>${a.isPrimary?'<span class="badge">主 ID</span>':''}</div>`).join(''));
   }catch(e){showError('加载证书失败：'+errText(e),()=>openCerts());}
