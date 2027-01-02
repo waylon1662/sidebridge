@@ -394,8 +394,8 @@
   .switch.busy::after{animation:spin .7s linear infinite}
   .log-card-list{display:flex;flex-direction:column;gap:7px;margin-top:13px;overflow-y:auto;flex:1;min-height:0;padding-right:2px}
   .log-card-list .logline{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .log-card-btn{margin-top:auto;padding-top:12px}
-  .log-card-btn .btn{width:100%;padding:11px}
+  .log-card-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .log-card-head .btn{padding:7px 14px;font-size:13.5px;flex:none}
   .logo-img{width:38px;height:38px;border-radius:11px;flex:none;box-shadow:0 8px 20px rgba(2,8,30,.35)}
   .login-logo-img{width:84px;height:84px;margin:0 auto 18px;border-radius:24px;display:block;box-shadow:0 16px 36px rgba(2,8,30,.4)}
 
@@ -470,7 +470,7 @@
 <!-- 首页 -->
 <div class="app hidden" id="homePage">
   <div class="topbar">
-    <div class="glass brand"><img class="logo-img" src="app-icon.png" alt="签名助手图标"><div><b data-i18n="appName">签名助手</b><span id="brandVer">BridgeHelper · v0.6.34</span></div></div>
+    <div class="glass brand"><img class="logo-img" src="app-icon.png" alt="签名助手图标"><div><b data-i18n="appName">签名助手</b><span id="brandVer">BridgeHelper · v0.6.35</span></div></div>
     <div class="glass top-mid"><button class="usb-pill" id="usbPill" onclick="usbPillClick()" title="USB 发现设备">
       <span class="dot"></span><svg class="ic" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg><span id="usbText">未发现 USB 设备 · 插线自动显示</span></button></div>
     <div class="glass top-right">
@@ -525,9 +525,8 @@
       <div class="queue-list" id="queueList"><div class="q-empty">队列空着，没有排队或进行中的签名任务。</div></div>
     </div>
     <div class="glass card">
-      <div class="card-title" data-i18n="logs">日志</div>
+      <div class="log-card-head"><div class="card-title" data-i18n="logs">日志</div><button class="btn" onclick="openLogs()">查看全部日志</button></div>
       <div class="log-card-list" id="logCardList"></div>
-      <div class="log-card-btn"><button class="btn" onclick="openLogs()">查看全部日志</button></div>
     </div>
   </div>
 </div>
@@ -535,7 +534,7 @@
 <script>
 const invoke = window.__TAURI__?.core?.invoke;
 // 界面版本号跟随程序本体（Tauri 配置），不写死，免得跟检查更新对不上；浏览器演示用兜底值
-let APP_VER='0.6.34';
+let APP_VER='0.6.35';
 // 禁网页痕迹（Nolan 2027-01-02）：右键菜单/拖拽全禁，输入框保留右键与选中
 const _isEditable=t=>t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.isContentEditable);
 document.addEventListener('contextmenu',e=>{if(!_isEditable(e.target))e.preventDefault();},true);
