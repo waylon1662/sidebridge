@@ -77,9 +77,7 @@ struct ContentView: View {
                 state.dismissUpdatePrompt()
             }
         } message: {
-            Text("SideBridge 有新版（构建 \(state.updatePromptBuild ?? 0)），"
-                + "点「现在更新」就在手机上下载签名覆盖安装，不用电脑。"
-                + "需要直连/回环通。")
+            Text(updatePromptText)
         }
         .alert("提示", isPresented: errorAlertBinding) {
             Button("好", role: .cancel) {}
@@ -136,12 +134,20 @@ struct ContentView: View {
         }
     }
 
-    /// 静默检查到新版的提示开关；点「以后再说」记下这个构建不再弹。
+    /// 静默提示文案：只显示版本号；旧格式发布没版本号就不编。
+    private var updatePromptText: String {
+        let version = state.updatePrompt?.version.map { " \($0)" } ?? ""
+        return "SideBridge 有新版\(version)，"
+            + "点「现在更新」就在手机上下载签名覆盖安装，不用电脑。"
+            + "需要直连/回环通。"
+    }
+
+    /// 静默检查到新版的提示开关；点「以后再说」记下这一版不再弹。
     private var updatePromptBinding: Binding<Bool> {
         Binding(
-            get: { state.updatePromptBuild != nil && !state.isSelfUpdating },
+            get: { state.updatePrompt != nil && !state.isSelfUpdating },
             set: { presented in
-                if !presented, state.updatePromptBuild != nil {
+                if !presented, state.updatePrompt != nil {
                     state.dismissUpdatePrompt()
                 }
             }

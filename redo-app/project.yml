@@ -40,9 +40,11 @@ targets:
       properties:
         CFBundleName: SideBridge
         CFBundleDisplayName: SideBridge
-        # 版本号引用构建设置：MARKETING_VERSION 固定 1.0.0，
+        # 版本号引用构建设置：MARKETING_VERSION 是对外版本号
+        # （界面只显示它，每次发版递增，如 1.0.0 -> 1.0.1）；
         # CURRENT_PROJECT_VERSION 由 CI 传 github.run_number，
-        # 手机端自更新靠 CFBundleVersion 与发布 run 号比对，不能写死。
+        # 只作内部单调递增构建标识防降级、兼容旧版自更新，
+        # 界面不显示，不能写死。
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDevelopmentRegion: zh-Hans
@@ -86,7 +88,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.SideStore.SideStore
         PRODUCT_NAME: SideBridge
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        MARKETING_VERSION: "1.0.0"
+        MARKETING_VERSION: "1.0.1"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1,2"

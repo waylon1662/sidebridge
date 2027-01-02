@@ -3,13 +3,21 @@ import CryptoKit
 
 /// 手机端自更新信息：来自 GitHub `nightly-redo` 发布。
 ///
-/// 构建号口径：云端构建把 `github.run_number` 写进
-/// `CFBundleVersion`（见 .github/workflows/redo-app-build.yml），
-/// 发布说明里同时写了 `commit <sha>，run <构建号>`。
-/// 营销版本一直是 1.0.0，不拿它比新旧，只比构建号。
+/// 版本口径：对外只认版本号（MARKETING_VERSION，如 1.0.1，
+/// 每次发版递增，界面只显示版本号）。云端构建把版本号写进
+/// `CFBundleShortVersionString`，同时把 `github.run_number`
+/// 写进 `CFBundleVersion` 作内部单调递增构建标识防降级
+/// （见 .github/workflows/redo-app-build.yml），界面不显示构建号。
+/// 发布说明同时写 `版本号 <版本>，commit <sha>，run <构建号>`：
+/// 新版按版本号比新旧；已装的旧版（1.0.0 构建6）只认 run，
+/// 保留 run 字段它才能识别并更新到新版，不会误判或降级。
 /// 服务器（SignBridge）版本与手机版无关，检查更新不再查服务器。
 struct SelfUpdateInfo: Equatable {
-    /// 新版构建号（发布说明里的 run）。
+    /// 新版版本号（发布说明里的「版本号」，如 1.0.1）；
+    /// 旧格式发布说明没有这一项时为 nil，改按构建号比新旧。
+    var version: String?
+    /// 新版内部构建标识（发布说明里的 run，单调递增）。
+    /// 只作同版本重建的次序与防降级、兼容旧版，界面不显示。
     var build: Int
     /// 新版提交号（发布说明里的 commit，可能缺失）。
     var commit: String?
@@ -26,11 +34,63 @@ struct SelfUpdateInfo: Equatable {
 }
 
 enum SelfUpdater {
-    /// 本机构建号（CFBundleVersion）。读不到按 0 处理，
-    /// 这样只要发布里有构建号就会提示更新，不假报已最新。
+    /// 本机版本号（CFBundleShortVersionString，如 1.0.1）；
+    /// 读不到为空串，比较时改按内部构建标识比，不假报已最新。
+    static var localVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+    }
+
+    /// 本机内部构建标识（CFBundleVersion）。读不到按 0 处理。
+    /// 只作次序与防降级用，界面不显示。
     static var localBuild: Int {
         let raw = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
         return Int(raw.filter(\.isNumber)) ?? 0
+    }
+
+    /// 发布版与本机比新旧：版本号优先（语义版本逐段数字比，
+    /// 如 1.0.10 > 1.0.9、1.0 等于 1.0.0）；版本号相同再比
+    /// 内部构建标识，抓住同版本重建、也防降级提示。
+    /// 旧格式发布说明没有版本号（或本机版本号读不到）时，
+    /// 退回只比构建标识——旧发布都是 1.0.0 时代的包，
+    /// 构建标识比本机小就不会提示，装了新版的手机不会被
+    /// 旧发布拉回去降级。返回 .orderedDescending 表示发布版更新。
+    static func compareToLocal(_ info: SelfUpdateInfo) -> ComparisonResult {
+        if let version = info.version,
+           let result = compareVersions(version, localVersion),
+           result != .orderedSame {
+            return result
+        }
+        if info.build == localBuild { return .orderedSame }
+        return info.build > localBuild ? .orderedDescending : .orderedAscending
+    }
+
+    /// 逐段数字比较两个版本号；任一不是合法版本号返回 nil。
+    static func compareVersions(
+        _ lhs: String, _ rhs: String
+    ) -> ComparisonResult? {
+        guard let left = versionComponents(lhs),
+              let right = versionComponents(rhs) else { return nil }
+        for index in 0..<max(left.count, right.count) {
+            let l = index < left.count ? left[index] : 0
+            let r = index < right.count ? right[index] : 0
+            if l != r {
+                return l > r ? .orderedDescending : .orderedAscending
+            }
+        }
+        return .orderedSame
+    }
+
+    /// 合法版本号：1~3 段纯数字，如 1.0.1；其余返回 nil。
+    static func versionComponents(_ version: String) -> [Int]? {
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...3).contains(parts.count) else { return nil }
+        var components: [Int] = []
+        for part in parts {
+            guard !part.isEmpty, part.allSatisfy(\.isNumber),
+                  let value = Int(part) else { return nil }
+            components.append(value)
+        }
+        return components
     }
 
     private static let releaseAPIURL = URL(
@@ -86,14 +146,17 @@ enum SelfUpdater {
             throw APIError.invalidIPA("检查更新失败：最新发布里没有手机安装包，请稍后再试。")
         }
         let body = release.body ?? ""
+        // 构建标识必须有：同版本次序、防降级与旧版兼容都靠它；
+        // 版本号旧格式发布说明没有，缺了不报错，比较时退回构建标识。
         guard let build = Self.parseRunNumber(body) else {
-            throw APIError.invalidIPA("检查更新失败：发布说明里没有构建号，无法判断新旧，请稍后再试。")
+            throw APIError.invalidIPA("检查更新失败：发布信息不完整，无法判断新旧，请稍后再试。")
         }
         let digest = asset.digest.flatMap { value -> String? in
             let hex = value.hasPrefix("sha256:") ? String(value.dropFirst(7)) : value
             return hex.count == 64 ? hex.lowercased() : nil
         }
         return SelfUpdateInfo(
+            version: Self.parseVersion(body),
             build: build,
             commit: Self.parseCommit(body),
             downloadURL: downloadURL,
@@ -102,7 +165,22 @@ enum SelfUpdater {
         )
     }
 
-    /// 发布说明形如「…commit <40位sha>，run <构建号>。」
+    /// 发布说明形如「…版本号 1.0.1，commit <40位sha>，run <构建号>。」
+    /// 旧格式没有版本号返回 nil；写了但不是合法版本号也按没有处理，
+    /// 比较时退回构建标识，不拿怪字符串比新旧。
+    static func parseVersion(_ body: String) -> String? {
+        let pattern = #"(?:版本号|version)\s*[:：]?\s*v?(\d+(?:\.\d+){1,2})"#
+        guard let regex = try? NSRegularExpression(
+                pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(
+                in: body, range: NSRange(body.startIndex..., in: body)),
+              match.numberOfRanges > 1,
+              let range = Range(match.range(at: 1), in: body)
+        else { return nil }
+        let version = String(body[range])
+        return versionComponents(version) == nil ? nil : version
+    }
+
     static func parseRunNumber(_ body: String) -> Int? {
         guard let range = body.range(of: #"run\s+(\d+)"#, options: .regularExpression)
         else { return nil }

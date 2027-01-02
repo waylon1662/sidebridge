@@ -243,7 +243,7 @@ struct SettingsView: View {
             if let update = state.availableUpdate {
                 LabeledContent(
                     "新版",
-                    value: "构建 \(update.build)"
+                    value: (update.version ?? "新版")
                         + (update.sizeText.map { "（\($0)）" } ?? "")
                 )
                 Button {
@@ -335,13 +335,10 @@ struct SettingsView: View {
         }
     }
 
+    /// 关于页只显示版本号；内部构建标识不展示。
     private static var appVersionText: String {
-        let info = Bundle.main.infoDictionary
-        let version = info?["CFBundleShortVersionString"] as? String ?? "未知"
-        if let build = info?["CFBundleVersion"] as? String, !build.isEmpty {
-            return "\(version)（\(build)）"
-        }
-        return version
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"]
+            as? String ?? "未知"
     }
 
     private var alertBinding: Binding<Bool> {

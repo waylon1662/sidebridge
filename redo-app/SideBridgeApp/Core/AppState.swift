@@ -48,7 +48,7 @@ final class AppState: ObservableObject {
     @Published var noticeMessage: String?
     /// 检查更新结果文案；nil 表示还没查过。
     @Published var updateMessage: String?
-    /// 查到的新版（构建号比本机大才有）；nil 表示没有新版/还没查。
+    /// 查到的新版（版本号比本机新才有）；nil 表示没有新版/还没查。
     @Published var availableUpdate: SelfUpdateInfo?
     @Published var isCheckingUpdate = false
     /// 手机自更新进行中；进度只走这一条（下载→签名→直连安装），
@@ -56,9 +56,9 @@ final class AppState: ObservableObject {
     @Published var isSelfUpdating = false
     @Published var selfUpdateProgress: Double = 0
     @Published var selfUpdateStage: String?
-    /// 打开软件静默查到新版时要弹的提示构建号；手动检查不走这里，
-    /// 设置页直接展示结果与安装按钮。
-    @Published var updatePromptBuild: Int?
+    /// 打开软件静默查到新版时要弹的提示（界面只显示版本号）；
+    /// 手动检查不走这里，设置页直接展示结果与安装按钮。
+    @Published var updatePrompt: SelfUpdateInfo?
     /// 管理功能是否已用管理员密码临时解锁（仅本次运行；重新锁定或退出应用后恢复锁定）。
     @Published var isAdminUnlocked = false
     /// IPA 上传中与已发送比例（0…1）；上传完只代表入队，不代表装好。
@@ -347,7 +347,9 @@ final class AppState: ObservableObject {
             // 只签名不安装不需要设备通道，不挡路。
             if !signOnly {
                 await prepareChannel()
-                // 本地通道通：只签名+手机自己装；失败回退服务器装。
+                // 本地通道通：只签名+手机自己装；失败直接报错，
+                // 不再回退服务器重试。本地通道一开始就不可用时
+                // 才走下面服务器入队（唯一路径，不是重试）。
                 if localChannelAvailable {
                     do {
                         let signResult = try await api.installIPA(
@@ -380,7 +382,8 @@ final class AppState: ObservableObject {
                         return signResult
                     } catch {
                         if APIError.isCancellation(error) { throw error }
-                        noticeMessage = "手机本地安装失败（\(error.localizedDescription)），改走服务器安装。"
+                        throw APIError.invalidIPA(
+                            "手机本地安装失败（\(error.localizedDescription)）。")
                     }
                 }
                 try await reportLocalIP(deviceId: device.id, force: true)
@@ -604,8 +607,8 @@ final class AppState: ObservableObject {
     }
 
     /// 本地续签全链：服务器只签名 → 下载已签包 → 手机直连/
-    /// 回环自己装 → 回写服务器剩余。任一步失败抛错，上层回退
-    /// 服务器续签并如实提示。
+    /// 回环自己装 → 回写服务器剩余。任一步失败抛错，上层直接
+    /// 如实标失败，不再回退服务器重试。
     private func performLocalRenew(_ app: AppItem) async throws {
         updateRenewal(for: app, progress: 0.05, stageText: "正在加入签名队列")
         let result = try await api.signRefreshApp(id: app.id)
@@ -680,51 +683,24 @@ final class AppState: ObservableObject {
             // 本地通道真通（完整握手检测）：逐个走手机本地
             // 直连/回环续签，按钮全程转圈、每张卡片进度联动。
             // 此前一键续全部只走服务器，服务器连不进手机必然
-            // 失败，按钮也不联动卡片。本地失败且本机有
-            // Tailscale 地址（服务器可能连得进来）才回退服务器；
-            // 只有局域网地址时服务器连不进来，不做注定失败的
-            // 慢重试，如实标失败。
+            // 失败，按钮也不联动卡片。本地失败直接如实标失败，
+            // 不再回退服务器重试（不管本机有没有 Tailscale 地址）。
+            // 本地通道一开始就不可用时才走下面服务器入队，
+            // 那是唯一路径、不是重试，保留。
             if localChannelAvailable {
                 var failures: [String] = []
                 var done = 0
-                let serverMayReach = LocalIPAddress.candidates().contains {
-                    let parts = $0.split(separator: ".").compactMap { Int($0) }
-                    return parts.count == 4 && parts[0] == 100
-                        && (64...127).contains(parts[1])
-                }
                 for app in targets {
                     do {
                         try await performLocalRenew(app)
                         done += 1
                     } catch {
                         if APIError.isCancellation(error) { throw error }
-                        if serverMayReach {
-                            beginRenewal(for: app, stageText: "正在改走服务器续签")
-                            do {
-                                try await reportLocalIP(
-                                    deviceId: app.deviceId, force: true)
-                                let result = try await api.refreshApp(id: app.id)
-                                if let jobId = result.jobId {
-                                    trackedRenewalJobs[jobId] = app.id
-                                    updateRenewal(
-                                        for: app, progress: 0.08,
-                                        stageText: "排队中", jobId: jobId)
-                                }
-                                done += 1
-                            } catch {
-                                let message = (error as? LocalizedError)?
-                                    .errorDescription ?? "服务器续签失败"
-                                failures.append("「\(app.displayName)」：\(message)")
-                                failRenewal(for: app, message: message)
-                            }
-                        } else {
-                            let message = "手机本地续签失败（\(error.localizedDescription)）。服务器连不进本机局域网，未再走服务器重试。"
-                            failures.append("「\(app.displayName)」：\(message)")
-                            failRenewal(for: app, message: message)
-                        }
+                        let message = "手机本地续签失败（\(error.localizedDescription)）。"
+                        failures.append("「\(app.displayName)」：\(message)")
+                        failRenewal(for: app, message: message)
                     }
                 }
-                startJobPollingIfNeeded()
                 if failures.isEmpty {
                     noticeMessage = "已续签 \(done) 个应用。"
                 } else if done > 0 {
@@ -876,16 +852,19 @@ final class AppState: ObservableObject {
             // 保持自动走服务器不阻断；偏好模式不被兜底改坏。
             await prepareChannel()
             // 本地通道通：手机自己直连/回环装，服务器只签名，
-            // 不用上报 IP 等服务器连进来。本地失败如实提示并
-            // 回退服务器续签，不假成功。
+            // 不用上报 IP 等服务器连进来。本地失败直接如实报
+            // 失败，不再回退服务器重试、不假成功。本地通道
+            // 一开始就不可用时才走下面服务器入队（唯一路径）。
             if localChannelAvailable {
                 do {
                     try await performLocalRenew(app)
                     return
                 } catch {
                     if APIError.isCancellation(error) { throw error }
-                    noticeMessage = "手机本地续签失败（\(error.localizedDescription)），改走服务器续签。"
-                    beginRenewal(for: app, stageText: "正在改走服务器续签")
+                    failRenewal(
+                        for: app,
+                        message: "手机本地续签失败（\(error.localizedDescription)）。")
+                    return
                 }
             }
             updateRenewal(for: app, progress: 0.04, stageText: "正在上报直连 IP")
@@ -1135,12 +1114,13 @@ final class AppState: ObservableObject {
     private static let lastSilentUpdateCheckKey = "sidebridge.lastSilentUpdateCheckAt"
     private static let dismissedUpdateBuildKey = "sidebridge.dismissedUpdateBuild"
 
-    /// 检查手机端新版：只查 GitHub 发布（nightly-redo）的构建号，
-    /// 与本机构建号比。服务器版本与手机版无关，不再查服务器，
-    /// 免得把服务端版本误当手机更新。拉不到就如实报错，
-    /// 不假报“已是最新版”。
+    /// 检查手机端新版：只查 GitHub 发布（nightly-redo）的版本号，
+    /// 与本机版本号比（旧格式发布说明没版本号时退回内部构建标识，
+    /// 见 SelfUpdater.compareToLocal）。界面只显示版本号。
+    /// 服务器版本与手机版无关，不再查服务器，免得把服务端版本
+    /// 误当手机更新。拉不到就如实报错，不假报“已是最新版”。
     /// - silent=true：打开软件时静默查，半小时内不重复查；
-    ///   查到新版且这个构建没被点过“以后再说”才弹提示，
+    ///   查到新版且这一版没被点过“以后再说”才弹提示，
     ///   查不到/失败不打扰。
     func checkUpdate(silent: Bool = false) async {
         guard !isCheckingUpdate, !isSelfUpdating else { return }
@@ -1154,23 +1134,37 @@ final class AppState: ObservableObject {
         defer { isCheckingUpdate = false }
         do {
             let latest = try await SelfUpdater.fetchLatest()
-            let local = SelfUpdater.localBuild
-            if latest.build > local {
+            let localVersion = SelfUpdater.localVersion
+            switch SelfUpdater.compareToLocal(latest) {
+            case .orderedDescending:
                 availableUpdate = latest
-                updateMessage = "发现新版（构建 \(latest.build)，本机构建 \(local)）。"
+                // 旧格式发布说明没有版本号时不编一个出来。
+                let found = latest.version.map { version in
+                    "发现新版 \(version)"
+                        + (localVersion.isEmpty ? "。" : "（本机 \(localVersion)）。")
+                } ?? "发现新版。"
+                updateMessage = found
                     + "点「下载并安装新版」就能在手机上更新，不用电脑。"
+                // “以后再说”按内部构建标识记（每版唯一、单调递增），
+                // 只存本机不显示；下一版构建标识不同，照常弹。
                 if silent,
                    UserDefaults.standard.integer(forKey: Self.dismissedUpdateBuildKey)
                     != latest.build {
-                    updatePromptBuild = latest.build
+                    updatePrompt = latest
                 }
-            } else if latest.build == local {
+            case .orderedSame:
                 availableUpdate = nil
-                updateMessage = "已是最新版（构建 \(local)）。"
-            } else {
+                updateMessage = localVersion.isEmpty
+                    ? "已是最新版。"
+                    : "已是最新版（\(localVersion)）。"
+            case .orderedAscending:
                 availableUpdate = nil
-                updateMessage = "本机构建 \(local) 比发布里的构建 \(latest.build) 还新，"
-                    + "不用更新。"
+                if let version = latest.version, !localVersion.isEmpty {
+                    updateMessage = "本机版本 \(localVersion) 比发布版本 \(version) 还新，"
+                        + "不用更新。"
+                } else {
+                    updateMessage = "本机版本比发布里的还新，不用更新。"
+                }
             }
         } catch {
             if APIError.isCancellation(error) { return }
@@ -1183,12 +1177,13 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// 静默提示点“以后再说”：这个构建不再弹，下一个新构建照常弹。
+    /// 静默提示点“以后再说”：这一版不再弹，下一版照常弹。
     func dismissUpdatePrompt() {
-        if let build = updatePromptBuild {
-            UserDefaults.standard.set(build, forKey: Self.dismissedUpdateBuildKey)
+        if let prompt = updatePrompt {
+            UserDefaults.standard.set(
+                prompt.build, forKey: Self.dismissedUpdateBuildKey)
         }
-        updatePromptBuild = nil
+        updatePrompt = nil
     }
 
     /// 在手机上更新到新版，全程不用电脑：
@@ -1207,7 +1202,7 @@ final class AppState: ObservableObject {
             errorMessage = "有安装/续签正在进行，等它完成再更新。"
             return
         }
-        updatePromptBuild = nil
+        updatePrompt = nil
         isSelfUpdating = true
         isUploadingIPA = true
         selfUpdateProgress = 0.02
@@ -1291,8 +1286,13 @@ final class AppState: ObservableObject {
                 selfUpdateProgress = 1
                 selfUpdateStage = "更新完成（手机\(channel.displayName)安装），重新打开就是新版。"
                 availableUpdate = nil
-                updateMessage = "已更新到构建 \(info.build)，重新打开软件就是新版。"
-                noticeMessage = "SideBridge 已更新到构建 \(info.build)。"
+                if let version = info.version {
+                    updateMessage = "已更新到 \(version)，重新打开软件就是新版。"
+                    noticeMessage = "SideBridge 已更新到 \(version)。"
+                } else {
+                    updateMessage = "已更新到新版，重新打开软件就是新版。"
+                    noticeMessage = "SideBridge 已更新到新版。"
+                }
             } catch {
                 if let appId = signResult.appId {
                     _ = try? await api.reportLocalInstallFailed(
