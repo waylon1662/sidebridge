@@ -68,6 +68,8 @@ jobs:
             echo "$EXE_SHA256  dist/BridgeHelper.exe" | sha256sum -c -
             printf '%s' "$EXE_SIG_B64" | base64 -d > dist/BridgeHelper.exe.sig
             gh release upload helper-latest dist/BridgeHelper.exe dist/BridgeHelper.exe.sig --clobber
+            python3 -c "import zipfile; zipfile.ZipFile('dist/BridgeHelper.exe.zip','w',zipfile.ZIP_DEFLATED,compresslevel=9).write('dist/BridgeHelper.exe','BridgeHelper.exe')"
+            gh release upload helper-latest dist/BridgeHelper.exe.zip --clobber
           fi
           for a in $OLD_ASSETS; do
             gh release delete-asset helper-latest "$a" --yes || true
