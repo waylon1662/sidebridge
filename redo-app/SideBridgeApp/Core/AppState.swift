@@ -637,7 +637,8 @@ final class AppState: ObservableObject {
     }
 
     private func performRefreshAll() async {
-        guard !isRenewingAll else { return }
+        // 单个应用续签进行中时一键续全部禁用，不联动、不重复入队。
+        guard !isRenewingAll, !hasActiveRenewals else { return }
         isRenewingAll = true
         errorMessage = nil
         defer {
@@ -852,7 +853,7 @@ final class AppState: ObservableObject {
     }
 
     private func performRefreshApp(_ app: AppItem) async {
-        guard renewalProgress[app.id]?.isActive != true else { return }
+        guard !isRenewingAll, renewalProgress[app.id]?.isActive != true else { return }
         errorMessage = nil
         beginRenewal(for: app, stageText: "正在检测直连/回环通道")
         do {

@@ -214,9 +214,17 @@ final class LocalInstaller {
         socket: RawSocket, name: String, sessionID: String?
     ) throws -> ServiceEndpoint {
         _ = sessionID
-        let response = try LockdownFrame.request(
-            ["Request": "StartService", "Service": name],
-            over: socket)
+        let response: [String: Any]
+        do {
+            response = try LockdownFrame.request(
+                ["Request": "StartService", "Service": name],
+                over: socket)
+        } catch {
+            // 阶段标注：握手/GetValue 已过、卡在 StartService
+            // 与握手阶段失败分开报，下次报错能定位。
+            throw TransportError.protocolError(
+                "启动服务 \(name) 阶段失败：\(error.localizedDescription)")
+        }
         if let error = response["Error"] as? String {
             throw TransportError.protocolError("启动服务 \(name) 被拒：\(error)")
         }
@@ -243,7 +251,8 @@ final class LocalInstaller {
                     chainCertificatesDER: Array(record.peerCertificatesDER.prefix(1)))
             } catch {
                 socket.close()
-                throw error
+                throw TransportError.tlsFailed(
+                    "服务端口 TLS 阶段失败：\(error.localizedDescription)")
             }
         }
         return socket

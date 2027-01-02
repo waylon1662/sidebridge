@@ -374,22 +374,15 @@ private struct AppCardView: View {
 
                 Spacer()
 
+                // 续签中按钮只禁用变灰，不转圈、不显示百分比；
+                // 百分比只在下面到期行进度里显示一份，不重复。
                 Button {
                     Task { await state.refreshApp(app) }
                 } label: {
-                    if let renewal = state.renewal(for: app), renewal.isActive {
-                        HStack(spacing: 6) {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text(renewal.percentText)
-                                .monospacedDigit()
-                        }
-                    } else {
-                        Text("续签")
-                    }
+                    Text("续签")
                 }
                 .buttonStyle(.bordered)
-                .disabled(state.isLoading || state.isRenewing(app))
+                .disabled(state.isLoading || state.isRenewing(app) || state.isRenewingAll)
             }
 
             expiryRow

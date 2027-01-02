@@ -2798,7 +2798,36 @@ pub async fn inject_pairing_after_install(udid: &str, bundle_id: &str) -> Result
     };
     write_pairing_to_documents(&pairing, bundle_id).await?;
     report(format!("双配对已注入 SideBridge Documents 并回读校验通过"));
+    // 直连前提：设备须允许 Wi-Fi 连接（EnableWifiConnections，
+    // 即 Finder/Apple Devices 的「在 Wi-Fi 上显示此 iPhone」）。
+    // 没开时手机直连 lockdownd 会话会被断开（TLS 读取 -9806），
+    // 上游直连工具都要求先开。USB 会话里直接打开，失败只警告
+    // 不挡注入（用户也可在 Apple Devices 里手动勾选）。
+    match enable_wifi_connections(udid, &pairing.lockdown).await {
+        Ok(()) => report(format!("已打开设备 Wi-Fi 连接（直连前提）")),
+        Err(e) => report(format!(
+            "打开设备 Wi-Fi 连接没成（{e:#}）；直连前请在 Apple Devices 里勾选「在 Wi-Fi 上显示此 iPhone」")),
+    }
     Ok(true)
+}
+
+/// USB lockdown 会话里打开 EnableWifiConnections。
+async fn enable_wifi_connections(udid: &str, lockdown_bytes: &[u8]) -> Result<()> {
+    let record = idevice::pairing_file::PairingFile::from_bytes(lockdown_bytes)
+        .map_err(|_| anyhow!("lockdown 配对解析失败"))?;
+    let mut usbmuxd = connect_usbmuxd().await?;
+    let device = find_usb_device(&mut usbmuxd, Some(udid)).await?;
+    let provider = provider_for(&device)?;
+    let mut lockdown = LockdownClient::connect(&provider).await
+        .map_err(|e| anyhow!("连接 lockdown 失败：{e:?}"))?;
+    lockdown.start_session(&record).await
+        .map_err(|e| anyhow!("lockdown 会话失败：{e:?}"))?;
+    lockdown.set_value(
+        "EnableWifiConnections",
+        plist::Value::Boolean(true),
+        Some("com.apple.mobile.wireless_lockdown"),
+    ).await.map_err(|e| anyhow!("写入 EnableWifiConnections 失败：{e:?}"))?;
+    Ok(())
 }
 
 /// 快捷/本地装 SideBridge 后注入设备配置（服务器地址+设备令牌+
