@@ -491,20 +491,15 @@ async fn check_update(app: tauri::AppHandle) -> Result<Value, String> {
 /// 单文件覆盖更新时用它验 BridgeHelper.exe 的 minisign 签名。
 const UPDATER_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNCNkNBMTU4RUM4NUJBRUEKUldUcXVvWHNXS0ZzTzYwc243empBQTZLVE0vRlBlZ3dHOGZ5cUphWXJ4QnpHVTNSMnVaR0pmMzcK";
 const HELPER_EXE_URL: &str = "https://github.com/waylon1662/sidebridge/releases/download/helper-latest/BridgeHelper.exe";
+const HELPER_ZIP_URL: &str = "https://github.com/waylon1662/sidebridge/releases/download/helper-latest/BridgeHelper.exe.zip";
 
 /// 更新覆盖当前这份 exe（Nolan 2027-01-02：桌面单文件版点更新，
 /// 不能装到 %LOCALAPPDATA% 多出一份，关掉重开又变回旧版）。
 /// 下载单文件新版 -> minisign 验签 -> 当前 exe 改名 .old ->
 /// 新版落到原路径 -> 拉起新版退出。任一步失败都不动当前 exe，
 /// 调用方回退 NSIS 安装器通道。
-async fn install_update_inplace(app: &tauri::AppHandle, version: &str) -> Result<(), String> {
-    use std::io::Write;
-    let cur = std::env::current_exe().map_err(|e| e.to_string())?;
-    let dir = cur.parent().ok_or("找不到程序所在目录")?.to_path_buf();
-    let tmp = dir.join(".BridgeHelper.update.tmp");
-    let dl = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(600)).build().map_err(|e| e.to_string())?;
-    let mut resp = dl.get(HELPER_EXE_URL).send().await
+async fn download_with_progress(app: &tauri::AppHandle, dl: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
+    let mut resp = dl.get(url).send().await
         .map_err(|e| format!("下载新版失败：{e}"))?;
     if !resp.status().is_success() {
         return Err(format!("下载新版失败：服务器返回 {}", resp.status()));
@@ -519,20 +514,37 @@ async fn install_update_inplace(app: &tauri::AppHandle, version: &str) -> Result
             "downloaded": buf.len(), "total": total, "pct": pct,
         }));
     }
-    if buf.len() < 1_000_000 || &buf[..2] != b"MZ" {
-        return Err("下载到的新版不完整，已取消更新".into());
+    Ok(buf)
+}
+
+async fn install_update_inplace(app: &tauri::AppHandle, version: &str) -> Result<(), String> {
+    use std::io::{Cursor, Read, Write};
+    let cur = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = cur.parent().ok_or("找不到程序所在目录")?.to_path_buf();
+    let tmp = dir.join(".BridgeHelper.update.tmp");
+    // 先探目录可写，不可写直接回退安装器，不白下几 MB
+    {
+        let probe = dir.join(".BridgeHelper.update.probe");
+        std::fs::File::create(&probe)
+            .map_err(|e| format!("程序所在目录写不了（{e}），改走安装器更新"))?;
+        let _ = std::fs::remove_file(&probe);
     }
-    // 验签：.sig 是 minisign 签名文本的 base64，公钥同 updater 配置
-    let sig_b64 = dl.get(format!("{HELPER_EXE_URL}.sig")).send().await
+    let dl = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(600)).build().map_err(|e| e.to_string())?;
+    // 先下签名并解析（311 字节），格式不对在下大包前就回退；
+    // .sig 资产是 minisign 原始文本，latest.json 里才是 base64，两种都认
+    // （0.6.36 前只认 base64，验签必失败，每次更新白下 9.9MB 再回退 3MB 安装器）。
+    let sig_raw = dl.get(format!("{HELPER_EXE_URL}.sig")).send().await
         .map_err(|e| format!("下载新版签名失败：{e}"))?
         .error_for_status().map_err(|e| format!("下载新版签名失败：{e}"))?
         .text().await.map_err(|e| e.to_string())?;
-    let sig_text = String::from_utf8(
-        STANDARD.decode(sig_b64.trim()).map_err(|_| "新版签名格式不对，已取消更新".to_string())?,
-    ).map_err(|_| "新版签名格式不对，已取消更新".to_string())?;
-    // UPDATER_PUBKEY 是 tauri 格式（base64 包着两行文本），
-    // minisign_verify 只认第二行单行公钥，须先解出再取行。
-    // 0.6.30 直接整段喂进去必报公钥不对，覆盖更新从没成功过。
+    let sig_text = if sig_raw.trim_start().starts_with("untrusted comment") {
+        sig_raw.trim().to_string()
+    } else {
+        String::from_utf8(
+            STANDARD.decode(sig_raw.trim()).map_err(|_| "新版签名格式不对，已取消更新".to_string())?,
+        ).map_err(|_| "新版签名格式不对，已取消更新".to_string())?
+    };
     let pubkey_text = String::from_utf8(
         STANDARD.decode(UPDATER_PUBKEY).map_err(|_| "更新公钥不对，已取消更新".to_string())?,
     ).map_err(|_| "更新公钥不对，已取消更新".to_string())?;
@@ -541,6 +553,23 @@ async fn install_update_inplace(app: &tauri::AppHandle, version: &str) -> Result
         .map_err(|_| "更新公钥不对，已取消更新".to_string())?;
     let signature = minisign_verify::Signature::decode(&sig_text)
         .map_err(|_| "新版签名格式不对，已取消更新".to_string())?;
+    // 下压缩包（约 3.9MB，替代 9.9MB 原始 exe）；压缩包不存在才下原始 exe
+    let buf = match download_with_progress(app, &dl, HELPER_ZIP_URL).await {
+        Ok(zip_buf) => {
+            let mut archive = zip::ZipArchive::new(Cursor::new(zip_buf))
+                .map_err(|_| "下载到的新版压缩包损坏，已取消更新".to_string())?;
+            let mut entry = archive.by_name("BridgeHelper.exe")
+                .map_err(|_| "新版压缩包里没有程序文件，已取消更新".to_string())?;
+            let mut out: Vec<u8> = Vec::new();
+            entry.read_to_end(&mut out)
+                .map_err(|e| format!("解压新版失败：{e}"))?;
+            out
+        }
+        Err(_) => download_with_progress(app, &dl, HELPER_EXE_URL).await?,
+    };
+    if buf.len() < 1_000_000 || &buf[..2] != b"MZ" {
+        return Err("下载到的新版不完整，已取消更新".into());
+    }
     pubkey.verify(&buf, &signature, false)
         .map_err(|_| "新版签名校验没通过，已取消更新，当前版本不受影响".to_string())?;
     // 落盘到同目录临时文件再换名，保证覆盖的是当前这份
