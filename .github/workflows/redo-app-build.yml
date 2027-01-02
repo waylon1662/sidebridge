@@ -159,7 +159,7 @@ jobs:
           set -euo pipefail
           # 说明同时带版本号（新版按它比新旧）与 run（已装旧版
           # 只认它，删了旧手机就识别不了新版），两字段都不能少
-          NOTES="SideBridge 手机版无签名 IPA（须经 SignBridge 服务端签名后由助手安装）。版本号 $APP_VERSION，commit ${{ github.sha }}，run ${{ github.run_number }}。"
+          NOTES="SideBridge 手机版无签名 IPA（须经 SignBridge 服务端签名后由助手安装）。版本号 ${APP_VERSION}，commit ${{ github.sha }}，run ${{ github.run_number }}。"
           if ! gh release view nightly-redo >/dev/null 2>&1; then
             gh release create nightly-redo --prerelease \
               --title "SideBridge $APP_VERSION" --notes "$NOTES"
