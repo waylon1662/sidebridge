@@ -407,7 +407,7 @@ final class RawSocket {
     /// 在已建立的 TCP 上升级 TLS（lockdown StartSession 之后）。
     /// 客户端证书用配对身份；对端证书链必须包含配对记录里的
     /// Root/Device 证书之一，否则拒绝（防冒充 lockdownd）。
-    func startTLS(identity: SecIdentity, peerCertificatesDER: [Data]) throws {
+    func startTLS(identity: SecIdentity, peerCertificatesDER: [Data], chainCertificatesDER: [Data] = []) throws {
         guard sslContext == nil else {
             throw TransportError.tlsFailed("TLS 已经升级过")
         }
@@ -428,7 +428,15 @@ final class RawSocket {
         SSLSetIOFuncs(context, sslReadCallback, sslWriteCallback)
         SSLSetConnection(context, Unmanaged.passUnretained(box).toOpaque())
         SSLSetProtocolVersionMin(context, .tlsProtocol12)
-        let certStatus = SSLSetCertificate(context, [identity] as CFArray)
+        // 客户端证书链带上根证书：只给身份时 lockdownd 可能
+        // 因链不全在握手后直接断开（TLS 读取 -9806）。
+        var certChain: [Any] = [identity]
+        for der in chainCertificatesDER {
+            if let cert = SecCertificateCreateWithData(nil, der as CFData) {
+                certChain.append(cert)
+            }
+        }
+        let certStatus = SSLSetCertificate(context, certChain as CFArray)
         guard certStatus == errSecSuccess else {
             throw TransportError.tlsFailed("设置客户端证书失败（OSStatus \(certStatus)）")
         }
@@ -751,10 +759,17 @@ enum LockdownFrame {
         return dict
     }
 
+    /// lockdown 请求统一带 Label；StartSession 之后必须带
+    /// SessionID，缺了 lockdownd 会直接断开连接（表现为
+    /// TLS 读取失败 -9806），这正是此前直连握手失败的原因。
     static func request(
-        _ dict: [String: Any], over socket: RawSocket
+        _ dict: [String: Any], over socket: RawSocket,
+        sessionID: String? = nil
     ) throws -> [String: Any] {
-        try send(dict, over: socket)
+        var payload = dict
+        if payload["Label"] == nil { payload["Label"] = "SideBridge" }
+        if let sessionID { payload["SessionID"] = sessionID }
+        try send(payload, over: socket)
         return try receive(over: socket)
     }
 
@@ -926,6 +941,56 @@ private final class SocketSession {
     }
 }
 
+/// lockdown 完整会话握手：StartSession → TLS（客户端证书链+
+/// 对端钉住）→ 带 SessionID 的 GetValue 核对 UDID。
+/// 直连/回环检测与本地安装共用；检测必须走完整握手，
+/// 只 QueryType 会假报可用（配对/TLS 坏了也显示通）。
+enum LockdownSession {
+    @discardableResult
+    static func start(
+        socket: RawSocket, record: LockdownPairingRecord
+    ) throws -> String? {
+        let response = try LockdownFrame.request([
+            "Request": "StartSession",
+            "HostID": record.hostID,
+            "SystemBUID": record.systemBUID,
+        ], over: socket)
+        if let error = response["Error"] as? String {
+            throw TransportError.protocolError(
+                "StartSession 被拒：\(error)（配对文件可能已失效，请重新接入）")
+        }
+        guard (response["EnableSessionSSL"] as? Bool) == true else {
+            throw TransportError.protocolError(
+                "lockdownd 未要求 TLS 会话，已拒绝明文连接")
+        }
+        let sessionID = response["SessionID"] as? String
+        let identity = try LockdownIdentity.make(record: record)
+        try socket.startTLS(
+            identity: identity,
+            peerCertificatesDER: record.peerCertificatesDER,
+            chainCertificatesDER: Array(record.peerCertificatesDER.prefix(1)))
+        let valueResponse = try LockdownFrame.request([
+            "Request": "GetValue",
+            "Key": "UniqueDeviceID",
+        ], over: socket, sessionID: sessionID)
+        if let error = valueResponse["Error"] as? String {
+            throw TransportError.protocolError(
+                "GetValue UniqueDeviceID 被拒：\(error)")
+        }
+        guard let udid = valueResponse["Value"] as? String, !udid.isEmpty else {
+            throw TransportError.protocolError("GetValue UniqueDeviceID 无结果")
+        }
+        let normalize = { (value: String) in
+            value.uppercased().filter { $0 != "-" && !$0.isWhitespace }
+        }
+        guard normalize(udid) == normalize(record.udid) else {
+            throw TransportError.protocolError(
+                "实连设备 UDID 与配对记录不一致，配对不属于这台设备，已拒绝")
+        }
+        return sessionID
+    }
+}
+
 // MARK: - 直连 lockdown（62078）优先
 
 /// 直连本机 lockdownd。host 为回环地址时走接口技巧连本机；
@@ -940,6 +1005,7 @@ final class DirectLockdownTransport: DeviceTransport {
     private let session = SocketSession(label: "com.sidebridge.app.transport.direct")
     private let stateLock = NSLock()
     private var _verifiedUDID: String?
+    private var _sessionID: String?
 
     /// connect 成功并核对 UDID 后才有值；disconnect 后清空。
     var verifiedUDID: String? {
@@ -969,15 +1035,17 @@ final class DirectLockdownTransport: DeviceTransport {
         return try SocketFactory.connectHost(host: host, port: port, timeout: timeout)
     }
 
-    /// 真实探活：连上并完成 QueryType 握手才算通，只通 TCP 不算。
+    /// 真检测：完整 StartSession+TLS+GetValue 握手全过才算
+    /// 可用。只 QueryType 是假检测——配对失效/TLS 断开时
+    /// 也会报可用，真正安装才失败（2027-01-02 实测）。
     func probe(timeout: TimeInterval = 2) async -> Bool {
-        let perAttempt = max(0.3, timeout / 4)
         do {
             try await session.run { [self] in
-                let socket = try openSocket(timeout: perAttempt)
+                let record = try pairingProvider()
+                let socket = try openSocket(timeout: max(1, timeout))
                 defer { socket.close() }
-                socket.setTimeout(seconds: max(1, timeout))
-                try LockdownFrame.verifyQueryType(over: socket)
+                socket.setTimeout(seconds: max(3, timeout))
+                try LockdownSession.start(socket: socket, record: record)
             }
             return true
         } catch {
@@ -989,7 +1057,7 @@ final class DirectLockdownTransport: DeviceTransport {
     /// GetValue UniqueDeviceID 与配对 UDID 核对。任一步失败抛中文错误。
     func connect() async throws {
         let generation = session.currentGeneration()
-        let udid = try await session.run { [self] () throws -> String in
+        let result = try await session.run { [self] () throws -> (String, String?) in
             let record: LockdownPairingRecord
             do {
                 record = try pairingProvider()
@@ -999,58 +1067,31 @@ final class DirectLockdownTransport: DeviceTransport {
             let socket = try openSocket(timeout: 3)
             do {
                 socket.setTimeout(seconds: 15)
-                let response = try LockdownFrame.request([
-                    "Request": "StartSession",
-                    "HostID": record.hostID,
-                    "SystemBUID": record.systemBUID,
-                ], over: socket)
-                if let error = response["Error"] as? String {
-                    throw TransportError.protocolError(
-                        "StartSession 被拒：\(error)（配对文件可能已失效，请重新导出）")
-                }
-                guard (response["EnableSessionSSL"] as? Bool) == true else {
-                    throw TransportError.protocolError(
-                        "lockdownd 未要求 TLS 会话，已拒绝明文直连")
-                }
-                let identity = try LockdownIdentity.make(record: record)
-                try socket.startTLS(
-                    identity: identity,
-                    peerCertificatesDER: record.peerCertificatesDER)
-                let valueResponse = try LockdownFrame.request([
-                    "Request": "GetValue",
-                    "Key": "UniqueDeviceID",
-                ], over: socket)
-                if let error = valueResponse["Error"] as? String {
-                    throw TransportError.protocolError("GetValue UniqueDeviceID 被拒：\(error)")
-                }
-                guard let udid = valueResponse["Value"] as? String, !udid.isEmpty else {
-                    throw TransportError.protocolError("GetValue UniqueDeviceID 无结果")
-                }
-                let normalize = { (value: String) in
-                    value.uppercased().filter { $0 != "-" && !$0.isWhitespace }
-                }
-                guard normalize(udid) == normalize(record.udid) else {
-                    throw TransportError.protocolError(
-                        "实连设备 UDID 与配对记录不一致，配对不属于这台设备，已拒绝")
-                }
+                let sessionID = try LockdownSession.start(
+                    socket: socket, record: record)
                 try session.adopt(socket, generation: generation)
-                return udid
+                return (record.udid, sessionID)
             } catch {
                 socket.close()
                 throw error
             }
         }
         stateLock.lock()
-        _verifiedUDID = udid
+        _verifiedUDID = result.0
+        _sessionID = result.1
         stateLock.unlock()
     }
 
     /// 在已建立的 TLS 会话上发一个 lockdown plist 请求并等响应。
     /// 与 send/receive 共用串行队列，不会交错。
     func requestPlist(_ dict: [String: Any]) async throws -> [String: Any] {
-        try await session.run { [self] in
+        stateLock.lock()
+        let sessionID = _sessionID
+        stateLock.unlock()
+        return try await session.run { [self] in
             let socket = try session.currentSocket()
-            return try LockdownFrame.request(dict, over: socket)
+            return try LockdownFrame.request(
+                dict, over: socket, sessionID: sessionID)
         }
     }
 
@@ -1074,6 +1115,7 @@ final class DirectLockdownTransport: DeviceTransport {
         session.disconnect()
         stateLock.lock()
         _verifiedUDID = nil
+        _sessionID = nil
         stateLock.unlock()
     }
 }
@@ -1144,14 +1186,23 @@ final class LoopbackMuxerTransport: DeviceTransport {
     let port: UInt16 = 49152
 
     private let session = SocketSession(label: "com.sidebridge.app.transport.loopback")
+    private let pairingProvider: () throws -> LockdownPairingRecord
+
+    init(pairingProvider: (() throws -> LockdownPairingRecord)? = nil) {
+        self.pairingProvider = pairingProvider ?? { try PairingStore().lockdownRecord() }
+    }
 
     /// 真检测：usbmux ListDevices → Connect 设备 62078 →
-    /// lockdown QueryType 核对，全过才算可用，不只看端口监听。
+    /// 完整 StartSession+TLS+GetValue 握手，全过才算可用。
+    /// 只到 QueryType 是假检测，安装握手失败也报可用。
     func probe(timeout: TimeInterval = 2) async -> Bool {
         do {
             try await session.run { [self] in
+                let record = try pairingProvider()
                 let socket = try openLockdownSocket(timeout: timeout)
-                socket.close()
+                defer { socket.close() }
+                socket.setTimeout(seconds: max(3, timeout))
+                try LockdownSession.start(socket: socket, record: record)
             }
             return true
         } catch {
@@ -1212,9 +1263,16 @@ final class LoopbackMuxerTransport: DeviceTransport {
     func connect() async throws {
         let generation = session.currentGeneration()
         try await session.run { [self] in
+            let record: LockdownPairingRecord
+            do {
+                record = try pairingProvider()
+            } catch {
+                throw TransportError.pairingMissing(error.localizedDescription)
+            }
             let socket = try openLockdownSocket(timeout: 10)
             socket.setTimeout(seconds: 15)
             do {
+                try LockdownSession.start(socket: socket, record: record)
                 try session.adopt(socket, generation: generation)
             } catch {
                 socket.close()
@@ -1297,9 +1355,8 @@ final class TransportManager {
     }
 
     /// 并发探两条通道，如实返回各自可用性，不选路、不抛错：
-    /// - 直连：连本机 lockdownd 并完成 QueryType 握手才算通；
-    /// - 回环：usbmux ListDevices/Connect + lockdown QueryType
-    ///   全过才算通。
+    /// 两条都走完整 StartSession+TLS+GetValue 握手才算通，
+    /// 不只 QueryType 假检测。
     /// 选哪条由上层按用户模式决定（自动时直连优先、回环兜底）。
     func probeBoth(
         timeout: TimeInterval = 3

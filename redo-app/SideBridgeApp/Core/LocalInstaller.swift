@@ -94,10 +94,12 @@ final class LocalInstaller {
         let lockdown = try openChannelSocket(
             channel: channel, muxDeviceID: muxDeviceID, port: 62078)
         defer { lockdown.close() }
-        try startSession(socket: lockdown, record: record)
-        let afcService = try startService(socket: lockdown, name: "com.apple.afc")
+        let sessionID = try startSession(socket: lockdown, record: record)
+        let afcService = try startService(
+            socket: lockdown, name: "com.apple.afc", sessionID: sessionID)
         let proxyService = try startService(
-            socket: lockdown, name: "com.apple.mobile.installation_proxy")
+            socket: lockdown, name: "com.apple.mobile.installation_proxy",
+            sessionID: sessionID)
 
         let afcSocket = try openServiceSocket(
             channel: channel, muxDeviceID: muxDeviceID,
@@ -196,38 +198,25 @@ final class LocalInstaller {
         return id
     }
 
-    private func startSession(socket: RawSocket, record: LockdownPairingRecord) throws {
+    /// 完整会话握手与通道检测共用 LockdownSession：
+    /// StartSession+TLS+带 SessionID 的 GetValue 核对 UDID。
+    /// 此前漏带 SessionID，lockdownd 握手后直接断开
+    /// （TLS 读取 -9806），直连安装一直失败。
+    private func startSession(
+        socket: RawSocket, record: LockdownPairingRecord
+    ) throws -> String? {
         socket.setTimeout(seconds: 30)
-        let response = try LockdownFrame.request([
-            "Request": "StartSession",
-            "HostID": record.hostID,
-            "SystemBUID": record.systemBUID,
-        ], over: socket)
-        if let error = response["Error"] as? String {
-            throw TransportError.protocolError(
-                "StartSession 被拒：\(error)（配对文件可能已失效，请重新接入）")
-        }
-        guard (response["EnableSessionSSL"] as? Bool) == true else {
-            throw TransportError.protocolError("lockdownd 未要求 TLS 会话，已拒绝明文连接")
-        }
-        let identity = try LockdownIdentity.make(record: record)
-        try socket.startTLS(identity: identity, peerCertificatesDER: record.peerCertificatesDER)
-        let value = try LockdownFrame.request(
-            ["Request": "GetValue", "Key": "UniqueDeviceID"], over: socket)
-        guard let udid = value["Value"] as? String, !udid.isEmpty else {
-            throw TransportError.protocolError("GetValue UniqueDeviceID 无结果")
-        }
-        let normalize = { (v: String) in v.uppercased().filter { $0 != "-" && !$0.isWhitespace } }
-        guard normalize(udid) == normalize(record.udid) else {
-            throw TransportError.protocolError("实连设备与配对记录不一致，已拒绝")
-        }
+        return try LockdownSession.start(socket: socket, record: record)
     }
 
     private struct ServiceEndpoint { let port: UInt16; let useSSL: Bool }
 
-    private func startService(socket: RawSocket, name: String) throws -> ServiceEndpoint {
+    private func startService(
+        socket: RawSocket, name: String, sessionID: String?
+    ) throws -> ServiceEndpoint {
         let response = try LockdownFrame.request(
-            ["Request": "StartService", "Service": name], over: socket)
+            ["Request": "StartService", "Service": name],
+            over: socket, sessionID: sessionID)
         if let error = response["Error"] as? String {
             throw TransportError.protocolError("启动服务 \(name) 被拒：\(error)")
         }
@@ -249,7 +238,9 @@ final class LocalInstaller {
             do {
                 let identity = try LockdownIdentity.make(record: record)
                 try socket.startTLS(
-                    identity: identity, peerCertificatesDER: record.peerCertificatesDER)
+                    identity: identity,
+                    peerCertificatesDER: record.peerCertificatesDER,
+                    chainCertificatesDER: Array(record.peerCertificatesDER.prefix(1)))
             } catch {
                 socket.close()
                 throw error

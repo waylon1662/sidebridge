@@ -552,8 +552,8 @@ final class AppState: ObservableObject {
     /// 独立任务执行，切页/下拉取消界面任务不连带取消续签。
     // MARK: - 手机本地直连/回环安装续签
 
-    /// 当前偏好模式下本地通道是否可用（直连 QueryType 通或
-    /// 回环真检测通过）。显式模式只认那条，自动任一通即可，
+    /// 当前偏好模式下本地通道是否可用（完整握手真检测通过）。
+    /// 显式模式只认那条，自动任一通即可，
     /// LocalInstaller 内部直连优先、回环兜底。
     private var localChannelAvailable: Bool {
         switch preferredMode ?? transportMode {
@@ -661,6 +661,63 @@ final class AppState: ObservableObject {
             // 入队前选路：自动时直连优先、直连不通回环兜底同步
             // 服务器、都不通保持自动走服务器不阻断；偏好不被改坏。
             await prepareChannel()
+            // 本地通道真通（完整握手检测）：逐个走手机本地
+            // 直连/回环续签，按钮全程转圈、每张卡片进度联动。
+            // 此前一键续全部只走服务器，服务器连不进手机必然
+            // 失败，按钮也不联动卡片。本地失败且本机有
+            // Tailscale 地址（服务器可能连得进来）才回退服务器；
+            // 只有局域网地址时服务器连不进来，不做注定失败的
+            // 慢重试，如实标失败。
+            if localChannelAvailable {
+                var failures: [String] = []
+                var done = 0
+                let serverMayReach = LocalIPAddress.candidates().contains {
+                    let parts = $0.split(separator: ".").compactMap { Int($0) }
+                    return parts.count == 4 && parts[0] == 100
+                        && (64...127).contains(parts[1])
+                }
+                for app in targets {
+                    do {
+                        try await performLocalRenew(app)
+                        done += 1
+                    } catch {
+                        if APIError.isCancellation(error) { throw error }
+                        if serverMayReach {
+                            beginRenewal(for: app, stageText: "正在改走服务器续签")
+                            do {
+                                try await reportLocalIP(
+                                    deviceId: app.deviceId, force: true)
+                                let result = try await api.refreshApp(id: app.id)
+                                if let jobId = result.jobId {
+                                    trackedRenewalJobs[jobId] = app.id
+                                    updateRenewal(
+                                        for: app, progress: 0.08,
+                                        stageText: "排队中", jobId: jobId)
+                                }
+                                done += 1
+                            } catch {
+                                let message = (error as? LocalizedError)?
+                                    .errorDescription ?? "服务器续签失败"
+                                failures.append("「\(app.displayName)」：\(message)")
+                                failRenewal(for: app, message: message)
+                            }
+                        } else {
+                            let message = "手机本地续签失败（\(error.localizedDescription)）。服务器连不进本机局域网，未再走服务器重试。"
+                            failures.append("「\(app.displayName)」：\(message)")
+                            failRenewal(for: app, message: message)
+                        }
+                    }
+                }
+                startJobPollingIfNeeded()
+                if failures.isEmpty {
+                    noticeMessage = "已续签 \(done) 个应用。"
+                } else if done > 0 {
+                    errorMessage = "续签完成 \(done) 个，失败 \(failures.count) 个。\(failures.joined(separator: "；"))"
+                } else {
+                    errorMessage = "一键续签失败：\(failures.joined(separator: "；"))"
+                }
+                return
+            }
             for app in targets {
                 updateRenewal(for: app, progress: 0.04, stageText: "正在上报直连 IP")
             }

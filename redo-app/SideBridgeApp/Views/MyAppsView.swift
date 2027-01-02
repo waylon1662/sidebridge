@@ -184,8 +184,6 @@ struct MyAppsView: View {
     private var emptyState: some View {
         ScrollView {
             VStack(spacing: 12) {
-                // 没应用也显示续签状态卡：通道可用性先能检测，
-                // 装 IPA 前就知道直连/回环哪条通。
                 renewalStatusCard
 
                 Image(systemName: "app.dashed")
@@ -217,10 +215,6 @@ struct MyAppsView: View {
                 renewalStatusCard
 
                 summaryHeader
-
-                if state.hasActiveRenewals {
-                    renewalBanner
-                }
 
                 Button {
                     Task { await state.refreshAll() }
@@ -261,9 +255,9 @@ struct MyAppsView: View {
             .app
     }
 
-    /// 顶部续签状态卡：最近到期、自动续签开关数、上次结果、
-    /// 当前通道与直连/回环可用性。没检测过如实显示未检测，
-    /// 默认折叠点开看，通道检测在设置页。
+    /// 顶部续签状态卡：最近到期、自动续签开关数、上次结果。
+    /// 通道状态与检测只在设置页，这里不重复显示。
+    /// 默认折叠点开看。
     private var renewalStatusCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button {
@@ -322,27 +316,6 @@ struct MyAppsView: View {
                 statusRow("上次结果", "暂无")
             }
 
-            Divider()
-
-            statusRow("当前通道", state.currentChannelText)
-            statusRow(
-                "直连",
-                state.directAvailabilityText,
-                color: availabilityColor(state.directAvailable)
-            )
-            statusRow(
-                "回环",
-                state.loopbackAvailable == true
-                    ? "可用（真检测通过）"
-                    : state.loopbackAvailabilityText,
-                color: availabilityColor(state.loopbackAvailable)
-            )
-
-            if let lastChannelCheck = state.lastChannelCheck {
-                Text("通道检测于 \(lastChannelCheck.formatted(date: .omitted, time: .standard))，回环已真检测到设备。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
             }
         }
         .padding()
@@ -360,42 +333,6 @@ struct MyAppsView: View {
                 .foregroundStyle(color ?? .primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-    }
-
-    private func availabilityColor(_ available: Bool?) -> Color? {
-        switch available {
-        case .some(true): return .green
-        case .some(false): return .red
-        case .none: return .secondary
-        }
-    }
-
-    /// 续签总进度条（像 SideStore：阶段 + 百分比 + 进度条，
-    /// 不是只转圈）；单个应用的进度在各自卡片上。
-    private var renewalBanner: some View {
-        let active = state.renewalProgress.values.filter { $0.isActive }
-        let average = active.isEmpty
-            ? 0
-            : active.map(\.progress).reduce(0, +) / Double(active.count)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Label("正在续签 \(active.count) 个应用", systemImage: "arrow.triangle.2.circlepath")
-                    .font(.subheadline.weight(.medium))
-                Spacer()
-                Text("\(Int(average * 100))%")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
-            }
-            ProgressView(value: min(max(average, 0), 1))
-            if let stage = active.first?.stageText {
-                Text(stage)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding()
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private var summaryHeader: some View {
