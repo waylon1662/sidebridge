@@ -309,7 +309,7 @@
   /* 中间行：队列 + 安装 IPA 并列 */
   .mid{display:grid;grid-template-columns:1.35fr 1fr;gap:18px}
   .mid .card{min-height:0;padding:20px 24px}
-  .queue-list{display:flex;flex-direction:column;gap:9px;margin-top:14px;overflow:hidden}
+  .queue-list{display:flex;flex-direction:column;gap:9px;margin-top:14px;overflow-y:auto;flex:1;min-height:0;padding-right:2px}
   .q-row{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:16px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);font-size:14.5px}
   html[data-theme="light"] .q-row{background:rgba(255,255,255,.55);border-color:rgba(90,130,200,.25)}
   .q-row .qm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -392,7 +392,7 @@
   .switch.on::after{left:25px}
   .switch:disabled{opacity:.6;cursor:default}
   .switch.busy::after{animation:spin .7s linear infinite}
-  .log-card-list{display:flex;flex-direction:column;gap:7px;margin-top:13px;overflow:hidden}
+  .log-card-list{display:flex;flex-direction:column;gap:7px;margin-top:13px;overflow-y:auto;flex:1;min-height:0;padding-right:2px}
   .log-card-list .logline{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .log-card-btn{margin-top:auto;padding-top:12px}
   .log-card-btn .btn{width:100%;padding:11px}
@@ -621,7 +621,7 @@ async function refreshCertCount(){
 const QLABEL={queued:'排队中',running:'进行中',done:'已完成',failed:'失败',cancelled:'已取消'};
 function renderQueue(jobs){
   const box=document.getElementById('queueList');if(!box)return;
-  const list=[...(jobs||[])].sort((a,b)=>({running:0,queued:1,failed:2,done:3}[a.status]??4)-({running:0,queued:1,failed:2,done:3}[b.status]??4)).slice(0,3);
+  const list=[...(jobs||[])].sort((a,b)=>({running:0,queued:1,failed:2,done:3}[a.status]??4)-({running:0,queued:1,failed:2,done:3}[b.status]??4));
   if(!list.length){box.innerHTML='<div class="q-empty">队列空着，没有排队或进行中的签名任务。</div>';return;}
   box.innerHTML=list.map(j=>{const id=j.id||j.jobId||'';const active=j.status==='queued'||j.status==='running';
     const btn=id?`<button class="btn btn-sm" onclick="jobAction('${esc(id)}','${active?'cancel':'delete'}')">${active?'取消':'删除'}</button>`:'';
@@ -790,9 +790,10 @@ function log(m){LOGS.push('['+logStamp()+'] '+m);if(LOGS.length>2000)LOGS=LOGS.s
 log('[启动] 签名助手 v'+APP_VER);
 function renderLogCard(){
   const box=document.getElementById('logCardList');if(!box)return;
-  const lines=LOGS.slice(-4);
+  const lines=LOGS.slice(-100);
   box.innerHTML=lines.length?lines.map(l=>`<div class="logline" title="${esc(l)}">${esc(l)}</div>`).join('')
     :'<div class="q-empty">还没有日志。</div>';
+  box.scrollTop=box.scrollHeight;
 }
 function toast2(msg,type='info',retryFn=null,ms=4200){ // 通知里不放任何按钮（Nolan 定），retryFn 参数保留兼容调用方但不渲染
   showToast('<span>'+(type==='error'?'⚠ ':type==='ok'?'✓ ':'ℹ ')+esc(msg)+'</span>',type,null,ms);
