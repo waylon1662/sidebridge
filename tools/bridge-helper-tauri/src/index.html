@@ -436,6 +436,8 @@
   .row4 .install-drop{margin-top:8px;padding:7px}
   .row4 .server-url{margin-top:8px}.row4 .muted{margin-top:5px}
   .row2{flex:1;min-height:0}
+  /* 标头间隙拉大（2027-01-03 Nolan）：顶部标头行与设备行多隔一点 */
+  .topbar{margin-bottom:10px}
 </style>
 </head>
 <body>
@@ -483,7 +485,7 @@
 <!-- 首页 -->
 <div class="app hidden" id="homePage">
   <div class="topbar">
-    <div class="glass brand"><img class="logo-img" src="app-icon.png" alt="签名助手图标"><div><b data-i18n="appName">签名助手</b><span id="brandVer">BridgeHelper · v0.6.36</span></div></div>
+    <div class="glass brand"><img class="logo-img" src="app-icon.png" alt="签名助手图标"><div><b data-i18n="appName">签名助手</b><span id="brandVer">BridgeHelper · v0.6.37</span></div></div>
     <div class="glass top-mid"><button class="usb-pill" id="usbPill" onclick="usbPillClick()" title="USB 发现设备">
       <span class="dot"></span><svg class="ic" viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg><span id="usbText">未发现 USB 设备 · 插线自动显示</span></button></div>
     <div class="glass top-right">
@@ -545,7 +547,7 @@
 <script>
 const invoke = window.__TAURI__?.core?.invoke;
 // 界面版本号跟随程序本体（Tauri 配置），不写死，免得跟检查更新对不上；浏览器演示用兜底值
-let APP_VER='0.6.36';
+let APP_VER='0.6.37';
 // 禁网页痕迹（Nolan 2027-01-02）：右键菜单/拖拽全禁，输入框保留右键与选中
 const _isEditable=t=>t&&(t.tagName==='INPUT'||t.tagName==='TEXTAREA'||t.isContentEditable);
 document.addEventListener('contextmenu',e=>{if(!_isEditable(e.target))e.preventDefault();},true);
