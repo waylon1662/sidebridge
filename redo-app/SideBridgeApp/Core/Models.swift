@@ -560,9 +560,6 @@ extension ServerSettings: Decodable {
         intervalHours = try c.decodeIfPresent(Double.self, forKey: .intervalHours)
         refreshWindowDays = try c.decodeIfPresent(Double.self, forKey: .refreshWindowDays)
         mdnsEnabled = try c.decodeIfPresent(Bool.self, forKey: .mdnsEnabled)
-        certCount = try c.decodeIfPresent(Int.self, forKey: .certCount)
-        certLimit = try c.decodeIfPresent(Int.self, forKey: .certLimit)
-        appIdUsage = try c.decodeIfPresent(AppIdUsage.self, forKey: .appIdUsage)
         let versionInfo = try c.decodeIfPresent(FlexibleVersion.self, forKey: .version)
         version = versionInfo?.version
         versionGitSha = versionInfo?.gitSha
