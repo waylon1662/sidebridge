@@ -157,6 +157,11 @@ struct AppItem: Identifiable, Equatable {
     var hasIpa: Bool?
     var deviceName: String?
     var iconURL: String?
+    /// 是否启用中（停用腾名额后为 false）；服务器没给时 nil，按启用展示。
+    var active: Bool?
+    /// 安装包大小（字节，服务器给了才有）。
+    var sizeBytes: Int64?
+    var isActiveApp: Bool { active != false }
 
     /// 到期时间：有服务端原文按原文解析；没有原文时用
     /// remainingSecs 推导（现在 + 剩余秒数），剩余为负时
@@ -203,7 +208,7 @@ extension AppItem: Decodable {
         case expiresAt, expiryAt, remainingSecs, expiryStatus
         case refreshEnabled, autoRefresh, refresh_enabled
         case installed, installedAt, lastRefreshed, lastRefreshedAt
-        case hasIpa, deviceName, iconUrl, iconURL
+        case hasIpa, deviceName, iconUrl, iconURL, active, enabled, deactivated, size, sizeBytes
     }
 
     init(from decoder: Decoder) throws {
@@ -241,6 +246,14 @@ extension AppItem: Decodable {
         deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName)
         iconURL = try c.decodeIfPresent(String.self, forKey: .iconUrl)
             ?? c.decodeIfPresent(String.self, forKey: .iconURL)
+        if let deactivated = try c.decodeIfPresent(Bool.self, forKey: .deactivated) {
+            active = !deactivated
+        } else {
+            active = try c.decodeIfPresent(Bool.self, forKey: .active)
+                ?? c.decodeIfPresent(Bool.self, forKey: .enabled)
+        }
+        sizeBytes = try c.decodeIfPresent(Int64.self, forKey: .sizeBytes)
+            ?? c.decodeIfPresent(Int64.self, forKey: .size)
     }
 }
 
@@ -580,4 +593,58 @@ struct InstallIPAResult: Decodable, Equatable {
     var displayName: String?
     var version: String?
     var stored: Bool?
+}
+
+
+// MARK: - 证书（GET /helper/api/admin/certificates）
+
+struct CertificateItem: Identifiable, Equatable {
+    var serialNumber: String?
+    var name: String?
+    var machineName: String?
+    var expiresAtRaw: String?
+    var status: String?
+    var id: String { serialNumber ?? name ?? UUID().uuidString }
+    var isServerOwn: Bool { machineName == "jas" }
+    var expiresDate: Date? { FlexibleDate.parse(expiresAtRaw) }
+    var displayName: String {
+        if let name, !name.isEmpty { return name }
+        return "证书"
+    }
+}
+
+extension CertificateItem: Decodable {
+    private enum CodingKeys: String, CodingKey {
+        case serialNumber, serial, name, machineName, expiresAt, status
+    }
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        serialNumber = try c.decodeIfPresent(String.self, forKey: .serialNumber)
+            ?? c.decodeIfPresent(String.self, forKey: .serial)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        machineName = try c.decodeIfPresent(String.self, forKey: .machineName)
+        expiresAtRaw = try c.decodeFlexibleString(forKey: .expiresAt)
+        status = try c.decodeIfPresent(String.self, forKey: .status)
+    }
+}
+
+struct CertificatesResult: Decodable {
+    var certificates: [CertificateItem] = []
+    var certCount: Int?
+    var certLimit: Int?
+    var appleId: String?
+    private enum CodingKeys: String, CodingKey {
+        case certificates, certCount, certLimit, appleId
+    }
+    init(from decoder: Decoder) throws {
+        if let list = try? decoder.singleValueContainer().decode([CertificateItem].self) {
+            certificates = list
+            return
+        }
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        certificates = try c.decodeIfPresent([CertificateItem].self, forKey: .certificates) ?? []
+        certCount = try c.decodeIfPresent(Int.self, forKey: .certCount)
+        certLimit = try c.decodeIfPresent(Int.self, forKey: .certLimit)
+        appleId = try c.decodeIfPresent(String.self, forKey: .appleId)
+    }
 }

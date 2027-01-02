@@ -71,6 +71,15 @@ enum LocalIPAddress {
             .compactMap { seen.insert($0.address).inserted ? $0.address : nil }
     }
 
+    /// Tailscale 组网地址：utun 接口上的 100.64.0.0/10 地址。
+    /// 服务器走 TS 重试时拨这个地址；拿不到返回 nil，不编造。
+    static func tailscaleAddress() -> String? {
+        candidates().first { address in
+            guard let o = ipv4Octets(address) else { return false }
+            return o[0] == 100 && (64...127).contains(o[1])
+        }
+    }
+
     private static func rank(interface name: String, address: String) -> Int? {
         if let ipv4 = ipv4Octets(address) {
             let (a, b) = (ipv4[0], ipv4[1])

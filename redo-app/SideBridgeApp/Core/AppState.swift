@@ -72,6 +72,12 @@ final class AppState: ObservableObject {
     @Published var renewalProgress: [FlexibleID: RenewalProgress] = [:]
     /// 一键续全部进行中（入队阶段；任务本身看 renewalProgress）。
     @Published var isRenewingAll = false
+    /// 证书明细（证书管理页拉取；nil=还没拉过）。
+    @Published var certificates: [CertificateItem]?
+    @Published var certCountValue: Int?
+    @Published var certLimitValue: Int?
+    /// 最近一次总览失败原因（引导页分步检测用）；成功后清空。
+    @Published var lastOverviewError: String?
 
     private var pollingTask: Task<Void, Never>?
     private var overviewTask: Task<Void, Never>?
@@ -258,7 +264,7 @@ final class AppState: ObservableObject {
         }
         let key = targetId.value + "|" + candidates.joined(separator: ",")
         if !force, key == lastReportedIPKey { return true }
-        let result = try await api.reportDeviceIP(deviceId: targetId, ips: candidates)
+        let result = try await api.reportDeviceIP(deviceId: targetId, ips: candidates, tsAddress: LocalIPAddress.tailscaleAddress())
         guard result.ok != false else {
             throw APIError.invalidIPA("直连 IP 上报被服务器拒绝，请下拉刷新后重试续签。")
         }
@@ -440,7 +446,11 @@ final class AppState: ObservableObject {
         if let first = overview.notices.first {
             noticeMessage = first
         }
+        lastOverviewError = nil
         syncRenewalProgressFromJobs()
+        // 到期通知按最新到期时间重排（续签成功后自动顺延）。
+        let snapshot = apps
+        Task { await ExpiryNotifications.schedule(apps: snapshot) }
     }
 
     /// 把服务端任务进度同步到应用卡片：排队/阶段/百分比实时走，
@@ -1327,6 +1337,135 @@ final class AppState: ObservableObject {
 
     // MARK: - 登录（界面层调用，密码不落盘；设备令牌只由配对注入自动保存，无手填入口）
 
+    // MARK: - 应用/队列/账号/证书管理
+
+    /// 删应用：管理员密码复核走服务器真删除，成功才刷新列表并取消到期通知。
+    @discardableResult
+    func deleteApp(_ app: AppItem, adminPassword: String) async -> Bool {
+        do {
+            _ = try await api.deleteApp(id: app.id, adminPassword: adminPassword)
+            ExpiryNotifications.cancel(appId: app.id)
+            apps.removeAll { $0.id == app.id }
+            noticeMessage = "「\(app.displayName)」已删除。"
+            if let overview = try? await api.overview() { apply(overview) }
+            return true
+        } catch {
+            if !APIError.isCancellation(error) {
+                errorMessage = (error as? LocalizedError)?.errorDescription
+                    ?? "删除失败，请稍后再试。"
+            }
+            return false
+        }
+    }
+
+    /// 停用/启用应用（腾免费名额，数据保留）。
+    func setAppActive(_ app: AppItem, active: Bool) async {
+        await run {
+            _ = try await self.api.setAppActive(id: app.id, active: active)
+            if let index = self.apps.firstIndex(where: { $0.id == app.id }) {
+                self.apps[index].active = active
+            }
+            self.noticeMessage = active
+                ? "「\(app.displayName)」已启用。"
+                : "「\(app.displayName)」已停用，名额已腾出，数据保留。"
+            if let overview = try? await self.api.overview() { self.apply(overview) }
+        }
+    }
+
+    /// 取消未完成任务 / 删除已结束任务记录，成功刷新队列。
+    func cancelJob(_ job: JobItem) async {
+        await run {
+            _ = try await self.api.cancelJob(id: job.id)
+            self.noticeMessage = "已请求取消「\(job.title)」，任务会在检查点停下。"
+            if let overview = try? await self.api.overview() { self.apply(overview) }
+            self.startJobPollingIfNeeded()
+        }
+    }
+
+    func deleteJob(_ job: JobItem) async {
+        await run {
+            _ = try await self.api.deleteJob(id: job.id)
+            self.jobs.removeAll { $0.id == job.id }
+            self.noticeMessage = "任务记录已删除。"
+            if let overview = try? await self.api.overview() { self.apply(overview) }
+        }
+    }
+
+    /// 拉证书明细（管理页打开时调用）。
+    func loadCertificates() async {
+        await run {
+            let result = try await self.api.certificates()
+            self.certificates = result.certificates
+            self.certCountValue = result.certCount ?? result.certificates.count
+            self.certLimitValue = result.certLimit
+        }
+    }
+
+    @discardableResult
+    func deleteCertificate(_ cert: CertificateItem, adminPassword: String) async -> Bool {
+        guard let serial = cert.serialNumber, !serial.isEmpty else {
+            errorMessage = "这张证书服务器没给序列号，没法在手机上删，请用签名助手处理。"
+            return false
+        }
+        do {
+            _ = try await api.deleteCertificate(
+                serialNumber: serial, adminPassword: adminPassword)
+            noticeMessage = "证书已删除，名额已腾出。"
+            await loadCertificates()
+            if let overview = try? await api.overview() { apply(overview) }
+            return true
+        } catch {
+            if !APIError.isCancellation(error) {
+                errorMessage = (error as? LocalizedError)?.errorDescription
+                    ?? "删除证书失败，请稍后再试。"
+            }
+            return false
+        }
+    }
+
+    func setPrimaryAccount(_ account: AccountItem) async {
+        await run {
+            _ = try await self.api.setPrimaryAccount(id: account.id)
+            self.noticeMessage = "已切换主 ID。"
+            if let overview = try? await self.api.overview() { self.apply(overview) }
+        }
+    }
+
+    @discardableResult
+    func deleteAccount(_ account: AccountItem, adminPassword: String) async -> Bool {
+        do {
+            _ = try await api.deleteAccount(id: account.id, adminPassword: adminPassword)
+            noticeMessage = "账号已删除。"
+            if let overview = try? await api.overview() { apply(overview) }
+            return true
+        } catch {
+            if !APIError.isCancellation(error) {
+                errorMessage = (error as? LocalizedError)?.errorDescription
+                    ?? "删除账号失败，请稍后再试。"
+            }
+            return false
+        }
+    }
+
+    /// 引导页分步检测结果（服务器/令牌/配对），全中文下一步。
+    var guideSteps: [(title: String, ok: Bool, detail: String)] {
+        let serverOK = status != nil
+        let tokenOK = hasToken
+        pairingStore.refresh()
+        let pairingOK = pairingStore.isReady
+        return [
+            ("服务器连接", serverOK,
+             serverOK ? "已连上服务器。"
+                : "还没连上。先确认手机能上网，再点重新检测；一直连不上可能是服务器没开或地址不对。"),
+            ("设备令牌", tokenOK,
+             tokenOK ? "令牌已保存，不用手填。"
+                : "还没完成配对注入。连电脑打开签名助手，用快捷安装/添加设备补一次，令牌会自动存好。"),
+            ("配对文件", pairingOK,
+             pairingOK ? "配对文件齐全，直连/回环可用。"
+                : "配对文件不全。连电脑打开签名助手重新添加这台设备，配对会自动注入手机。"),
+        ]
+    }
+
     /// 管理员密码临时解锁：POST /helper/api/login 换临时令牌（服务端定版）。
     ///
     /// 返回是否真解锁成功，界面据此决定关弹窗还是留在原地报错，不假成功。
@@ -1400,8 +1539,10 @@ final class AppState: ObservableObject {
         } catch {
             if APIError.isCancellation(error) { return }
             onError?()
-            errorMessage = (error as? LocalizedError)?.errorDescription
+            let message = (error as? LocalizedError)?.errorDescription
                 ?? "操作失败，请稍后再试。"
+            lastOverviewError = message
+            errorMessage = message
         }
     }
 }

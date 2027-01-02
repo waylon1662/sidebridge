@@ -166,6 +166,30 @@ struct LoginResult: Decodable {
     }
 }
 
+/// Apple 登录异步状态：done 才算添加成功，needs2fa 等验证码，
+/// finished+error 如实报错；attempt 是服务器第几次尝试（上限 10）。
+struct AppleLoginStatus: Decodable {
+    var ok: Bool?
+    var done: Bool?
+    var needs2fa: Bool?
+    var finished: Bool?
+    var loginKey: String?
+    var error: String?
+    var message: String?
+    var attempt: Int?
+    var maxAttempts: Int?
+    var prompt: Prompt?
+    struct Prompt: Decodable {
+        var sms: Bool?
+        var selectedNumberId: Int?
+        var numbers: [Number]?
+        struct Number: Decodable {
+            var id: Int?
+            var lastTwoDigits: String?
+        }
+    }
+}
+
 // MARK: - API 客户端
 
 /// 连 SignBridge 服务端。地址由签名助手配对注入时写入并持久化，
@@ -391,11 +415,19 @@ final class APIClient {
     /// 手机自动上报本机直连候选 IP（Tailscale/Wi-Fi），续签前
     /// 先调这个，服务器不再拿空 IP 连设备；不用用户手填。
     @discardableResult
-    func reportDeviceIP(deviceId: FlexibleID, ips: [String]) async throws -> ReportIPResult {
-        try await request(
+    func reportDeviceIP(
+        deviceId: FlexibleID, ips: [String], tsAddress: String? = nil
+    ) async throws -> ReportIPResult {
+        var body: [String: Any] = ["ips": ips]
+        // TS 组网地址单独字段 device_ts_address（与服务器端约定），
+        // 服务器重试时拨这个地址；没连 TS 就不带，不编造。
+        if let tsAddress, !tsAddress.isEmpty {
+            body["device_ts_address"] = tsAddress
+        }
+        return try await request(
             path: "/helper/api/admin/devices/\(Self.pathSegment(deviceId.value))/ip",
             method: "POST",
-            body: ["ips": ips]
+            body: body
         )
     }
 
@@ -406,6 +438,110 @@ final class APIClient {
             path: "/helper/api/admin/apps/\(Self.pathSegment(appId.value))/refresh-enabled",
             method: "POST",
             body: ["enabled": enabled]
+        )
+    }
+
+    /// POST /helper/api/admin/apps/{id}/delete {adminPassword}
+    /// 从设备卸载并删服务器记录；管理员密码复核，失败原样抛错。
+    @discardableResult
+    func deleteApp(id: FlexibleID, adminPassword: String) async throws -> OKResult {
+        try await request(
+            path: "/helper/api/admin/apps/\(Self.pathSegment(id.value))/delete",
+            method: "POST", body: ["adminPassword": adminPassword]
+        )
+    }
+
+    /// POST /helper/api/admin/apps/{id}/deactivate | /activate
+    /// 停用腾免费名额（不删数据）/重新启用。服务器接口芬奇同步补，
+    /// 没上线时服务器报错原样展示，不假成功。
+    @discardableResult
+    func setAppActive(id: FlexibleID, active: Bool) async throws -> OKResult {
+        try await request(
+            path: "/helper/api/admin/apps/\(Self.pathSegment(id.value))/\(active ? "activate" : "deactivate")",
+            method: "POST", body: [String: String]()
+        )
+    }
+
+    /// POST /helper/api/admin/jobs/{id}/cancel：取消未完成任务。
+    @discardableResult
+    func cancelJob(id: FlexibleID) async throws -> OKResult {
+        try await request(
+            path: "/helper/api/admin/jobs/\(Self.pathSegment(id.value))/cancel",
+            method: "POST", body: [String: String]()
+        )
+    }
+
+    /// POST /helper/api/admin/jobs/{id}/delete：删除已结束任务记录。
+    @discardableResult
+    func deleteJob(id: FlexibleID) async throws -> OKResult {
+        try await request(
+            path: "/helper/api/admin/jobs/\(Self.pathSegment(id.value))/delete",
+            method: "POST", body: [String: String]()
+        )
+    }
+
+    /// GET /helper/api/admin/certificates：证书明细与数量。
+    func certificates() async throws -> CertificatesResult {
+        try await request(path: "/helper/api/admin/certificates", method: "GET")
+    }
+
+    /// POST /helper/api/admin/certificates/delete {adminPassword, serialNumber}
+    @discardableResult
+    func deleteCertificate(serialNumber: String, adminPassword: String) async throws -> OKResult {
+        try await request(
+            path: "/helper/api/admin/certificates/delete",
+            method: "POST",
+            body: ["adminPassword": adminPassword, "serialNumber": serialNumber]
+        )
+    }
+
+    /// POST /helper/api/admin/accounts/{id}/primary：切换主 ID。
+    @discardableResult
+    func setPrimaryAccount(id: FlexibleID) async throws -> OKResult {
+        try await request(
+            path: "/helper/api/admin/accounts/\(Self.pathSegment(id.value))/primary",
+            method: "POST", body: [String: String]()
+        )
+    }
+
+    /// POST /helper/api/admin/accounts/{id}/delete {adminPassword}
+    @discardableResult
+    func deleteAccount(id: FlexibleID, adminPassword: String) async throws -> OKResult {
+        try await request(
+            path: "/helper/api/admin/accounts/\(Self.pathSegment(id.value))/delete",
+            method: "POST", body: ["adminPassword": adminPassword]
+        )
+    }
+
+    /// Apple ID 登录添加：begin 只启动，轮询 status 到 done 才算成功，
+    /// needs2fa 时用 loginKey 提交验证码。密码只发给自家服务器。
+    func appleLoginBegin(appleId: String, password: String) async throws -> AppleLoginStatus {
+        try await request(
+            path: "/helper/api/apple-login", method: "POST",
+            body: ["appleId": appleId, "password": password]
+        )
+    }
+
+    func appleLoginStatus(loginKey: String) async throws -> AppleLoginStatus {
+        let key = loginKey.addingPercentEncoding(
+            withAllowedCharacters: .urlQueryAllowed) ?? loginKey
+        return try await request(
+            path: "/helper/api/apple-login/status?loginKey=\(key)", method: "GET"
+        )
+    }
+
+    func appleLogin2FA(loginKey: String, code: String) async throws -> AppleLoginStatus {
+        try await request(
+            path: "/helper/api/apple-login/2fa", method: "POST",
+            body: ["loginKey": loginKey, "code": code]
+        )
+    }
+
+    func appleLoginResend(loginKey: String, action: String, numberId: Int?) async throws -> AppleLoginStatus {
+        var body: [String: Any] = ["loginKey": loginKey, "action": action]
+        if let numberId { body["numberId"] = numberId }
+        return try await request(
+            path: "/helper/api/apple-login/2fa", method: "POST", body: body
         )
     }
 

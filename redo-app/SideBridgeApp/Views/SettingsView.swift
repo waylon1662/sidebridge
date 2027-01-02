@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 「设置」：服务器状态、传输模式（自动/直连/回环）、日志、检查更新、
 /// 管理功能（输入管理员密码临时解锁）、设备令牌状态（只显示，不手填）。
@@ -216,6 +217,31 @@ struct SettingsView: View {
                 Label("日志", systemImage: "doc.text")
             }
 
+            NavigationLink {
+                GuideView()
+            } label: {
+                Label("使用引导", systemImage: "questionmark.circle")
+            }
+
+            NavigationLink {
+                AccountManagementView()
+            } label: {
+                Label("账号管理", systemImage: "person.crop.circle")
+            }
+
+            NavigationLink {
+                CertificateManagementView()
+            } label: {
+                Label("证书管理", systemImage: "checkmark.seal")
+            }
+
+            Button {
+                UIPasteboard.general.string = Diagnostics.text(state: state)
+                state.noticeMessage = "诊断信息已复制（已脱敏），可以发给维护者排查。"
+            } label: {
+                Label("复制诊断信息", systemImage: "doc.on.clipboard")
+            }
+
             Button {
                 Task {
                     await state.checkUpdate()
@@ -400,6 +426,14 @@ private struct LogView: View {
 
     private var logList: some View {
         List {
+            Section {
+                Button {
+                    UIPasteboard.general.string = Diagnostics.text(state: state)
+                    state.noticeMessage = "诊断信息已复制（已脱敏），可以发给维护者排查。"
+                } label: {
+                    Label("复制诊断信息（自动脱敏）", systemImage: "doc.on.clipboard")
+                }
+            }
             if !notices.isEmpty {
                 Section("服务端通知") {
                     ForEach(Array(notices.enumerated()), id: \.offset) { _, notice in

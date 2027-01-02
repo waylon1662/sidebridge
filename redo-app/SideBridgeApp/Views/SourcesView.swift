@@ -8,6 +8,9 @@ import SwiftUI
 ///   `errorMessage` 弹窗，不在视图里另造一套状态；
 /// - 已安装标记按 `AppState.apps` 的 bundleId 判断（签名后可能带团队后缀，
 ///   以原包名为前缀也算已安装）；安装设备只列非 pairingOnly 的设备；
+/// - 「有更新」标记走 `SourceStore.updateInfo(for:installedApps:)`：
+///   源刷新或已装列表变化后自动重算，列表行左划、详情页按钮都可直接
+///   更新（走现有 `SourceStore.install` 流程）；
 /// - 下载进度看 `downloadProgress`，上传入队进度看 `AppState.uploadProgress`，
 ///   入队成功走全局 noticeMessage 浮条，最终成败在「队列」里看。
 struct SourcesView: View {
@@ -77,7 +80,11 @@ struct SourcesView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button {
-                        Task { await store.refreshAll() }
+                        Task {
+                            await store.refreshAll()
+                            // 已装版本也要最新，更新标记才准。
+                            await state.loadOverview()
+                        }
                     } label: {
                         Label("刷新全部", systemImage: "arrow.clockwise")
                     }
@@ -96,6 +103,9 @@ struct SourcesView: View {
             }
             .task {
                 await store.loadIfNeeded()
+                if state.apps.isEmpty {
+                    await state.loadOverview()
+                }
             }
             .alert("提示", isPresented: errorAlertBinding) {
                 Button("好", role: .cancel) {}
@@ -206,6 +216,10 @@ struct SourcesView: View {
 
     private func sourceSection(_ filtered: FilteredSource) -> some View {
         let entry = filtered.entry
+        // 这个源里有几个已装应用可更新，写在源标题行，刷新后自动变。
+        let updateCount = (entry.source?.apps ?? []).filter {
+            store.hasUpdate(for: $0, installedApps: state.apps)
+        }.count
         return Section {
             // 刷新/删除改右划手势，不占按钮行。
             Text("右划这一行可刷新或删除这个源")
@@ -213,7 +227,10 @@ struct SourcesView: View {
                 .foregroundStyle(.secondary)
                 .swipeActions(edge: .leading, allowsFullSwipe: false) {
                     Button {
-                        Task { await store.refresh(entry) }
+                        Task {
+                            await store.refresh(entry)
+                            await state.loadOverview()
+                        }
                     } label: {
                         Label("刷新", systemImage: "arrow.clockwise")
                     }
@@ -271,6 +288,11 @@ struct SourcesView: View {
                     if let source = entry.source {
                         Text("共 \(source.apps.count) 个应用")
                     }
+                    if updateCount > 0 {
+                        Text("\(updateCount) 个有更新")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(.orange)
+                    }
                 }
                 .font(.caption)
             }
@@ -279,7 +301,8 @@ struct SourcesView: View {
     }
 
     private func appRow(_ app: AltSourceApp, sourceName: String) -> some View {
-        NavigationLink {
+        let update = store.updateInfo(for: app, installedApps: state.apps)
+        return NavigationLink {
             SourceAppDetailView(store: store, app: app, sourceName: sourceName)
                 .environmentObject(state)
         } label: {
@@ -291,7 +314,15 @@ struct SourcesView: View {
                         Text(app.name)
                             .font(.headline)
                             .lineLimit(1)
-                        if sourceAppIsInstalled(app, installedBundleIds: installedBundleIds) {
+                        if update != nil {
+                            Text("有更新")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(.orange.opacity(0.15), in: Capsule())
+                        } else if sourceAppIsInstalled(
+                            app, installedBundleIds: installedBundleIds) {
                             Text("已安装")
                                 .font(.caption2.weight(.medium))
                                 .foregroundStyle(.green)
@@ -324,8 +355,21 @@ struct SourcesView: View {
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                     }
-                } else if let latest = app.latest {
-                    Text("版本 \(latest.version)")
+                } else if let update {
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("可更新到 \(update.latestVersion)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
+                            .lineLimit(1)
+                        if let installedVersion = update.installedVersion {
+                            Text("已安装 \(installedVersion)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                } else if let newest = app.newestVersion {
+                    Text("版本 \(newest.version)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -333,6 +377,35 @@ struct SourcesView: View {
             }
             .padding(.vertical, 2)
         }
+        // 有更新时左划直接更新，不用先点进详情；点行本身仍进详情。
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if let update {
+                Button {
+                    Task { await startUpdate(update) }
+                } label: {
+                    Label("更新", systemImage: "arrow.down.circle.fill")
+                }
+                .tint(.orange)
+                .disabled(store.installingAppId != nil || state.isUploadingIPA)
+            }
+        }
+    }
+
+    /// 列表里直接更新：走现有下载签名安装流程，装源里的最新版到本机；
+    /// 失败原因走 `store.errorMessage` 弹窗，与详情页一致。
+    private func startUpdate(_ update: SourceUpdateInfo) async {
+        guard store.installingAppId == nil, !state.isUploadingIPA else {
+            store.errorMessage = "已有应用正在下载安装，请等它完成。"
+            return
+        }
+        guard let device = state.ownDevice
+            ?? state.devices.first(where: { !$0.isPairingOnly }) else {
+            store.errorMessage = "还没有可安装的设备，请先完成设备接入后再更新。"
+            return
+        }
+        await store.install(
+            app: update.sourceApp, version: update.version,
+            device: device, state: state)
     }
 
     // MARK: - 弹窗绑定
@@ -378,17 +451,26 @@ private struct SourceAppDetailView: View {
     let app: AltSourceApp
     let sourceName: String
 
-    /// 选中的版本下标（0 为最新）；用下标避免同版本重复条目时 Picker 标签冲突。
+    /// 选中的版本下标（默认最新版，不假设源把版本排好序）；
+    /// 用下标避免同版本重复条目时 Picker 标签冲突。
     @State private var selectedVersionIndex = 0
+    /// 是否已把默认选中切到最新版，避免每次出现都覆盖用户手选的版本。
+    @State private var didSelectNewestVersion = false
     @State private var selectedDeviceId: FlexibleID?
     /// 本页安装失败的提示文案；非 nil 时弹窗。
     @State private var installErrorText: String?
 
     private var selectedVersion: AltSourceVersion? {
         guard app.versions.indices.contains(selectedVersionIndex) else {
-            return app.latest
+            return app.newestVersion
         }
         return app.versions[selectedVersionIndex]
+    }
+
+    /// 最新版在版本列表里的下标（源没排好序时不一定是 0）。
+    private var newestVersionIndex: Int? {
+        guard let newest = app.newestVersion else { return nil }
+        return app.versions.firstIndex { $0.id == newest.id }
     }
 
     /// 能安装的设备（只有配对记录、服务端没建档的设备不列，Core 也会拦）。
@@ -409,17 +491,33 @@ private struct SourceAppDetailView: View {
         store.installingAppId != nil || state.isUploadingIPA
     }
 
-    private var isInstalled: Bool {
-        let bundleIds = state.apps.compactMap { item -> String? in
-            guard let bundleId = item.bundleId, !bundleId.isEmpty else { return nil }
-            return bundleId.lowercased()
-        }
-        return sourceAppIsInstalled(app, installedBundleIds: bundleIds)
+    /// 命中的已装记录（包名相同优先，其次签名后的「原包名.团队号」）。
+    private var installedApp: AppItem? {
+        SourceStore.installedApp(
+            forBundleIdentifier: app.bundleIdentifier, in: state.apps)
+    }
+
+    private var isInstalled: Bool { installedApp != nil }
+
+    /// 有没有新版：源里最新版严格比已装版本新才有，口径见 Core。
+    private var updateInfo: SourceUpdateInfo? {
+        store.updateInfo(for: app, installedApps: state.apps)
+    }
+
+    /// 当前选中的版本是不是一次更新（比已装版本新），决定按钮写
+    /// 「更新」还是「安装」；手选旧版时写回「安装」，不误导。
+    private var selectedIsUpdate: Bool {
+        guard let selectedVersion, let installedApp else { return false }
+        return SourceStore.isNewerVersion(
+            selectedVersion.version, than: installedApp.version)
     }
 
     var body: some View {
         List {
             headerSection
+            if let updateInfo {
+                updateSection(updateInfo)
+            }
             descriptionSection
             versionSection
 
@@ -447,13 +545,20 @@ private struct SourceAppDetailView: View {
                     if isInstallingThisApp {
                         ProgressView().controlSize(.small)
                     } else {
-                        Text("安装").fontWeight(.semibold)
+                        Text(selectedIsUpdate ? "更新" : "安装")
+                            .fontWeight(.semibold)
                     }
                 }
                 .disabled(selectedVersion == nil || selectedDevice == nil || isBusy)
             }
         }
         .task {
+            if !didSelectNewestVersion {
+                didSelectNewestVersion = true
+                if let newestVersionIndex {
+                    selectedVersionIndex = newestVersionIndex
+                }
+            }
             if selectedDeviceId == nil {
                 selectedDeviceId = installableDevices.first?.id
             }
@@ -497,16 +602,61 @@ private struct SourceAppDetailView: View {
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
                     }
-                    if isInstalled {
-                        Label("已安装", systemImage: "checkmark.circle.fill")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.green)
+                    if let updateInfo {
+                        Label(
+                            "有更新：已安装 \(updateInfo.installedVersion ?? "未知版本")，"
+                                + "可更新到 \(updateInfo.latestVersion)",
+                            systemImage: "arrow.down.circle.fill"
+                        )
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.orange)
+                    } else if isInstalled {
+                        Label(
+                            installedApp?.version.flatMap {
+                                $0.isEmpty ? nil : "已安装版本 \($0)"
+                            } ?? "已安装",
+                            systemImage: "checkmark.circle.fill"
+                        )
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.green)
                     }
                 }
             }
             .padding(.vertical, 4)
 
             LabeledContent("来自软件源", value: sourceName)
+        }
+    }
+
+    /// 有新版时的更新入口：点按钮直接下载最新版走现有签名安装流程，
+    /// 不用再去版本选择器里找。
+    private func updateSection(_ update: SourceUpdateInfo) -> some View {
+        Section {
+            Button {
+                Task { await startInstall(version: update.version) }
+            } label: {
+                HStack(spacing: 8) {
+                    Label(
+                        "更新到版本 \(update.latestVersion)",
+                        systemImage: "arrow.down.circle.fill"
+                    )
+                    .fontWeight(.semibold)
+                    Spacer()
+                    if isInstallingThisApp {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+            }
+            .foregroundStyle(.orange)
+            .disabled(isBusy || selectedDevice == nil)
+        } header: {
+            Text("有更新")
+        } footer: {
+            if selectedDevice == nil {
+                Text("还没有可安装的设备，请先完成设备接入后再更新。")
+            } else {
+                Text("已安装版本 \(update.installedVersion ?? "未知")，点更新会下载新版并加入签名安装队列，最终结果在「队列」里看。")
+            }
         }
     }
 
@@ -541,9 +691,8 @@ private struct SourceAppDetailView: View {
             } else {
                 Picker("版本", selection: $selectedVersionIndex) {
                     ForEach(Array(app.versions.enumerated()), id: \.offset) { pair in
-                        Text(pair.offset == 0
-                            ? "版本 \(pair.element.version)（最新）"
-                            : "版本 \(pair.element.version)")
+                        Text(versionPickerText(
+                            index: pair.offset, version: pair.element))
                             .tag(pair.offset)
                     }
                 }
@@ -586,8 +735,25 @@ private struct SourceAppDetailView: View {
         }
     }
 
-    private func startInstall() async {
-        guard let version = selectedVersion,
+    /// 版本选择器文案：标出最新版、有更新的版本与当前已装版本，
+    /// 免得用户对着一串版本号猜哪个是哪个。
+    private func versionPickerText(
+        index: Int, version: AltSourceVersion
+    ) -> String {
+        var text = "版本 \(version.version)"
+        if index == newestVersionIndex {
+            text += updateInfo != nil ? "（最新，有更新）" : "（最新）"
+        } else if let installedApp,
+                  SourceStore.compareVersion(
+                      version.version, installedApp.version) == .orderedSame {
+            text += "（已安装）"
+        }
+        return text
+    }
+
+    /// 安装/更新共用：不传版本时装选择器选中的，更新按钮直接传最新版。
+    private func startInstall(version: AltSourceVersion? = nil) async {
+        guard let version = version ?? selectedVersion,
               let device = selectedDevice,
               !isBusy else { return }
         installErrorText = nil

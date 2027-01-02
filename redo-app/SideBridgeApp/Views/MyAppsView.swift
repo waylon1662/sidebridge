@@ -20,6 +20,8 @@ import UniformTypeIdentifiers
 /// 提示走 noticeMessage 浮条，最终成败在「队列」里看，不假装已装好。
 struct MyAppsView: View {
     @EnvironmentObject private var state: AppState
+    /// 软件源数据（与软件源页同一份持久化），只为标「有更新」。
+    @StateObject private var sourceStore = SourceStore()
 
     /// 是否打开系统文件选择器选 IPA。
     @State private var showingIPAImporter = false
@@ -29,6 +31,8 @@ struct MyAppsView: View {
     @State private var renewalStatusExpanded = false
     @State private var showingLinkDownload = false
     @State private var linkText = ""
+    @State private var deletingApp: AppItem?
+    @State private var detailApp: AppItem?
 
     /// 两天内到期（含已到期）的应用数，用于顶部提醒。
     /// 优先用服务端给的剩余秒数，没有再用到期时间算。
@@ -52,6 +56,7 @@ struct MyAppsView: View {
                 }
             }
             .navigationTitle("我的应用")
+            .task { await sourceStore.loadIfNeeded() }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
@@ -96,6 +101,22 @@ struct MyAppsView: View {
                 Button("取消", role: .cancel) {}
             } message: {
                 Text("下载完成后会进入安装确认。")
+            }
+            .sheet(item: $deletingApp) { app in
+                AdminPasswordConfirmSheet(
+                    title: "删除应用",
+                    message: "确定删除「\(app.displayName)」？会先从设备卸载再删服务器记录，应用数据随卸载丢失，不能恢复。",
+                    confirmTitle: "删除应用"
+                ) { password in
+                    await state.deleteApp(app, adminPassword: password)
+                }
+                .environmentObject(state)
+            }
+            .sheet(item: $detailApp) { app in
+                NavigationStack {
+                    AppDetailView(app: app)
+                }
+                .environmentObject(state)
             }
             .sheet(item: $pendingIPA) { pending in
                 InstallIPAConfirmSheet(pending: pending) {
@@ -235,7 +256,12 @@ struct MyAppsView: View {
 
 
                 ForEach(state.apps) { app in
-                    AppCardView(app: app)
+                    AppCardView(
+                        app: app,
+                        updateVersion: sourceStore.updateInfo(for: app)?.latestVersion,
+                        onDetail: { detailApp = app },
+                        onDelete: { deletingApp = app }
+                    )
                 }
             }
             .padding()
@@ -349,6 +375,9 @@ struct MyAppsView: View {
 private struct AppCardView: View {
     @EnvironmentObject private var state: AppState
     let app: AppItem
+    var updateVersion: String?
+    var onDetail: () -> Void = {}
+    var onDelete: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -369,6 +398,16 @@ private struct AppCardView: View {
                         Text("版本 \(version)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    }
+                    if let updateVersion {
+                        Text("有更新 \(updateVersion)，去软件源更新")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.blue)
+                    }
+                    if !app.isActiveApp {
+                        Text("已停用 · 不占名额")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
                     }
                 }
 
@@ -399,6 +438,32 @@ private struct AppCardView: View {
         }
         .padding()
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .opacity(app.isActiveApp ? 1 : 0.55)
+        .contextMenu {
+            Button {
+                onDetail()
+            } label: {
+                Label("应用详情", systemImage: "info.circle")
+            }
+            if app.isActiveApp {
+                Button {
+                    Task { await state.setAppActive(app, active: false) }
+                } label: {
+                    Label("停用（腾名额）", systemImage: "pause.circle")
+                }
+            } else {
+                Button {
+                    Task { await state.setAppActive(app, active: true) }
+                } label: {
+                    Label("重新启用", systemImage: "play.circle")
+                }
+            }
+            Button(role: .destructive) {
+                onDelete()
+            } label: {
+                Label("删除应用", systemImage: "trash")
+            }
+        }
     }
 
     private func renewalRow(_ renewal: RenewalProgress) -> some View {

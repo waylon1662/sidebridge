@@ -9,8 +9,7 @@ import SwiftUI
 ///   `progress: Double?`（0…1，服务端没给时为 nil、进行中改展示不定进度条）、
 ///   `isActive` / `isFinished` / `isFailed` / `isCancelled`、
 ///   `createdAt: Date?`、`updatedAt: Date?`；
-/// - 下拉刷新走 `loadOverview()`。取消/重试任务 Core 还没有对应方法，
-///   这一版不放假按钮，失败原因完整展示、可长按复制。
+/// - 下拉刷新走 `loadOverview()`。左滑/长按可取消未完成任务、删除已结束记录，失败原因完整展示、可长按复制。
 struct QueueView: View {
     @EnvironmentObject private var state: AppState
 
@@ -75,6 +74,36 @@ struct QueueView: View {
             Section("任务") {
                 ForEach(state.jobs) { job in
                     JobRowView(job: job)
+                        .swipeActions(edge: .trailing) {
+                            if job.isActive {
+                                Button(role: .destructive) {
+                                    Task { await state.cancelJob(job) }
+                                } label: {
+                                    Label("取消", systemImage: "xmark.circle")
+                                }
+                            } else if job.isFinished {
+                                Button(role: .destructive) {
+                                    Task { await state.deleteJob(job) }
+                                } label: {
+                                    Label("删除", systemImage: "trash")
+                                }
+                            }
+                        }
+                        .contextMenu {
+                            if job.isActive {
+                                Button(role: .destructive) {
+                                    Task { await state.cancelJob(job) }
+                                } label: {
+                                    Label("取消任务", systemImage: "xmark.circle")
+                                }
+                            } else if job.isFinished {
+                                Button(role: .destructive) {
+                                    Task { await state.deleteJob(job) }
+                                } label: {
+                                    Label("删除记录", systemImage: "trash")
+                                }
+                            }
+                        }
                 }
             }
         }
